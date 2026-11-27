@@ -179,13 +179,16 @@ def test_rank_mode_is_still_available() -> None:
 
 
 def test_gates_read_from_slim_level() -> None:
-    """阈值必须从配置一路带出来：_slim_level 丢字段的话整条链就断了。"""
+    """阈值必须从配置一路带出来（日均 × 经验周期折算成总量）：丢字段链就断。"""
     slim = starmap._slim_level(
-        {"level": 5, "period_experience_days": 7, "up_threshold": 9.5, "down_threshold": 5.6}
+        {"level": 5, "period_experience_days": 7, "up_daily": 0.5, "down_daily": 0.35}
     )
-    assert slim["up_threshold"] == 9.5
-    assert slim["down_threshold"] == 5.6
-    assert starmap.level_gates([slim, {"level": 9, "up_threshold": 34.0}]) == {5: 9.5, 9: 34.0}
+    assert slim["up_threshold"] == pytest.approx(3.5)
+    assert slim["down_threshold"] == pytest.approx(2.45)
+    assert starmap.level_gates([slim, {"level": 9, "up_threshold": 34.0}]) == {
+        5: pytest.approx(3.5),
+        9: 34.0,
+    }
 
 
 def test_bad_threshold_values_are_ignored() -> None:

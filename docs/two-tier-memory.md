@@ -611,86 +611,88 @@ revive_to_level        = 1
 # ------------------------------------------------------------
 # 遗忘等级：数组，顺序任意，程序按 level 字段排序
 # 加一档只需新增一段 [[forget.levels]]，无需改代码
-# 顶档不写 up_threshold；0 级不写周期（不参与裁定）
+# 顶档不写 up_daily；0 级不写周期（不参与裁定）
+# up_daily / down_daily 是日均活跃度判据，裁定时的总量判据
+# = 日均 × 本档该维度周期天数（程序折算，配置不用换算）
 # ------------------------------------------------------------
 
 [[forget.levels]]
 level                  = 10
 period_experience_days = 540
 period_episode_days    = 365
-down_threshold         = 27.2
+down_daily             = 0.85
 compress               = "full"
 
 [[forget.levels]]
 level                  = 9
 period_experience_days = 365
 period_episode_days    = 240
-up_threshold           = 34.0
-down_threshold         = 20.0
+up_daily               = 0.90
+down_daily             = 0.75
 compress               = "full"
 
 [[forget.levels]]
 level                  = 8
 period_experience_days = 240
 period_episode_days    = 120
-up_threshold           = 25.0
-down_threshold         = 14.4
+up_daily               = 0.80
+down_daily             = 0.65
 compress               = "full"
 
 [[forget.levels]]
 level                  = 7
 period_experience_days = 120
 period_episode_days    = 60
-up_threshold           = 18.0
-down_threshold         = 10.4
+up_daily               = 0.70
+down_daily             = 0.55
 compress               = "full"
 
 [[forget.levels]]
 level                  = 6
 period_experience_days = 30
 period_episode_days    = 21
-up_threshold           = 13.0
-down_threshold         = 7.6
+up_daily               = 0.60
+down_daily             = 0.45
 compress               = "full"
 
 [[forget.levels]]
 level                  = 5
 period_experience_days = 7
 period_episode_days    = 7
-up_threshold           = 9.5
-down_threshold         = 5.6
+up_daily               = 0.50
+down_daily             = 0.35
 compress               = "full"
 
 [[forget.levels]]
 level                  = 4
 period_experience_days = 5
 period_episode_days    = 5
-up_threshold           = 7.0
-down_threshold         = 4.0
+up_daily               = 0.40
+down_daily             = 0.25
 compress               = "full"
 
 [[forget.levels]]
 level                  = 3
 period_experience_days = 3
 period_episode_days    = 3
-up_threshold           = 5.0
-down_threshold         = 2.8
-compress               = "sentence"
+up_daily               = 0.30
+down_daily             = 0.15
+compress               = "full"
 
 [[forget.levels]]
 level                  = 2
 period_experience_days = 2
 period_episode_days    = 2
-up_threshold           = 3.5
-down_threshold         = 1.6
-compress               = "sentence"
+up_daily               = 0.20
+down_daily             = 0.05
+compress               = "full"
 
 [[forget.levels]]
 level                  = 1
 period_experience_days = 1
 period_episode_days    = 1
-up_threshold           = 2.0
-down_threshold         = 0.5
+up_daily               = 0.10
+down_daily             = 0.05
 compress               = "sentence"
 
 [[forget.levels]]
@@ -757,8 +759,8 @@ timeout                = 30
 | 检查                                               | 理由                                    |
 | ------------------------------------------------ | ------------------------------------- |
 | `levels` 中 `level` 无重复，且含 0                      | 等级是主键                                 |
-| 每个非顶档都有 `up_threshold`，除 0 级外都有 `down_threshold` | 缺了会静默不动作                              |
-| 相邻档 `up_threshold[i] > down_threshold[i+1]`      | **滞回缓冲不能倒挂**，否则边界抖动                   |
+| 每个非顶档都有 `up_daily`，除 0 级外都有 `down_daily`       | 缺了会静默不动作                              |
+| `up_daily[i] > down_daily[i]` 且 `> down_daily[i+1]` | **滞回缓冲不能倒挂**（日均同刻度直比），否则边界抖动      |
 | `initial.bands` 的最大 `level ≤ 最高等级 - 1`           | 顶档不可设                                 |
 | `initial.bands` 的最小 `level ≥ 2`                  | 下限                                    |
 | `0 < verify_on_read < treat_as_fact < 1`         | 中间带必须存在                               |

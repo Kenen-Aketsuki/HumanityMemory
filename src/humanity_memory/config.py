@@ -266,55 +266,42 @@ def validate_settings(settings: dict[str, Any]) -> list[str]:
     for item in ordered:
         level = int(item["level"])
         if level == top:
-            if "up_threshold" in item:
-                problems.append(f"[[forget.levels]] level={level} 是顶档，不能再有 up_threshold")
-        elif level != 0 and "up_threshold" not in item:
-            problems.append(f"[[forget.levels]] level={level} 缺少 up_threshold（少了会静默不升档）")
+            if "up_daily" in item:
+                problems.append(f"[[forget.levels]] level={level} 是顶档，不能再有 up_daily")
+        elif level != 0 and "up_daily" not in item:
+            problems.append(f"[[forget.levels]] level={level} 缺少 up_daily（少了会静默不升档）")
         if level != 0:
-            if "down_threshold" not in item:
-                problems.append(f"[[forget.levels]] level={level} 缺少 down_threshold（少了会静默不降档）")
+            if "down_daily" not in item:
+                problems.append(f"[[forget.levels]] level={level} 缺少 down_daily（少了会静默不降档）")
             for key in ("period_experience_days", "period_episode_days"):
                 if key not in item:
                     problems.append(f"[[forget.levels]] level={level} 缺少 {key}（不参与裁定就没有周期）")
 
     # 滞回缓冲不能倒挂。两条线指的是同一条边界：
-    #   「升到 level=N」看 N 的 up_threshold，「从 N 跌回 N-1」看 N 的 down_threshold。
+    #   「升到 level=N」看 N 的 up_daily，「从 N 跌回 N-1」看 N 的 down_daily。
+    # 升降线都是**日均**刻度，跨档直接可比 —— 这正是日均配置相对旧的
+    # 总量配置省掉换算的地方。
     # 所以 N 的升档线必须高于 N 的降档线，也高于 N+1 的降档线 ——
     # 后者一旦倒挂，活跃度抖一下就跨两档横跳，等级永远稳不下来。
     by_level = {int(item["level"]): item for item in ordered}
     for level, item in by_level.items():
-        up = item.get("up_threshold")
+        up = item.get("up_daily")
         if up is None:
             continue
-        own_down = item.get("down_threshold")
+        own_down = item.get("down_daily")
         if own_down is not None and float(up) <= float(own_down):
             problems.append(
-                f"滞回倒挂：level={level} 的 up_threshold={up} "
-                f"不高于同档 down_threshold={own_down}（进来就被弹走）"
+                f"滞回倒挂：level={level} 的 up_daily={up} "
+                f"不高于同档 down_daily={own_down}（进来就被弹走）"
             )
         above = by_level.get(level + 1)
-        above_down = above.get("down_threshold") if above else None
-        # 阈值是「周期总量」，各档周期天数不同，总量刻度跨档不可比
-        # （L6 的降档线 13.5 天然大于 L5 的升档线 3.5，但这不是倒挂 ——
-        # 前者是 30 天的总量、后者是 7 天的总量）。所以跨档滞回必须在
-        # 日均刻度上比：up/本档经验周期 vs 下一档 down/下一档经验周期。
-        own_period = item.get("period_experience_days")
-        above_period = above.get("period_experience_days") if above else None
-        if (
-            above_down is not None
-            and own_period
-            and float(own_period) > 0
-            and above_period
-            and float(above_period) > 0
-        ):
-            up_daily = float(up) / float(own_period)
-            down_daily = float(above_down) / float(above_period)
-            if up_daily <= down_daily:
-                problems.append(
-                    f"滞回倒挂（日均刻度）：level={level} 的 up_threshold={up} "
-                    f"折算日均 {up_daily:g} 不高于 level={level + 1} 的 "
-                    f"down_threshold={above_down} 折算日均 {down_daily:g}"
-                )
+        above_down = above.get("down_daily") if above else None
+        if above_down is not None and float(up) <= float(above_down):
+            problems.append(
+                f"滞回倒挂：level={level} 的 up_daily={up} "
+                f"不高于 level={level + 1} 的 down_daily={above_down}"
+                f"（活跃度抖一下就跨两档横跳）"
+            )
 
     bands = _optional(settings, "initial", "bands", default=[])
     if not isinstance(bands, list) or not bands:
@@ -885,8 +872,8 @@ class Config:
                         "level": int(item["level"]),
                         "period_experience_days": item.get("period_experience_days"),
                         "period_episode_days": item.get("period_episode_days"),
-                        "up_threshold": item.get("up_threshold"),
-                        "down_threshold": item.get("down_threshold"),
+                        "up_daily": item.get("up_daily"),
+                        "down_daily": item.get("down_daily"),
                         "compress": item.get("compress"),
                     }
                     for item in self.forget_levels

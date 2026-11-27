@@ -39,6 +39,11 @@ def _bands(cfg: Config, level: int) -> dict:
     raise AssertionError(f"配置里没有等级 {level}")
 
 
+def _total(band: dict, key: str) -> float:
+    """日均线 → 周期末总量。测试条目都摆在 episodes 表，按 episode 周期折算。"""
+    return float(band[key]) * float(band["period_episode_days"])
+
+
 def _stage(
     store: MemoryStore,
     item_id: str,
@@ -89,13 +94,13 @@ def test_one_call_settles_up_down_and_hold(env) -> None:
     band4 = _bands(cfg, 4)
     band3 = _bands(cfg, 3)
 
-    now = _stage(store, up.id, level=4, activity=float(band4["up_threshold"]) + 5)
+    now = _stage(store, up.id, level=4, activity=_total(band4, "up_daily") + 5)
     _stage(store, down.id, level=4, activity=0.0)
     _stage(
         store,
         hold.id,
         level=3,
-        activity=(float(band3["up_threshold"]) + float(band3["down_threshold"])) / 2,
+        activity=(_total(band3, "up_daily") + _total(band3, "down_daily")) / 2,
     )
     # 三条都得在同一个判定时刻到期：后面两条的 period_start 按同一 now 摆
     store.workspace_conn.execute(
@@ -131,7 +136,7 @@ def test_hold_is_recorded_so_it_does_not_rescan(env) -> None:
         store,
         item.id,
         level=4,
-        activity=(float(band["up_threshold"]) + float(band["down_threshold"])) / 2,
+        activity=(_total(band, "up_daily") + _total(band, "down_daily")) / 2,
     )
 
     assert store.judge_due(now=now)["due"] == 1
@@ -178,7 +183,7 @@ def test_dry_run_reports_without_writing(env) -> None:
     cfg, store = env
     item = store.write_episode("干跑不落盘", importance=0.8)
     band = _bands(cfg, 4)
-    now = _stage(store, item.id, level=4, activity=float(band["up_threshold"]) + 5)
+    now = _stage(store, item.id, level=4, activity=_total(band, "up_daily") + 5)
     events_before = _event_count(store)
 
     report = store.judge_due(now=now, dry_run=True)
@@ -201,7 +206,7 @@ def test_scope_all_only_touches_workspace(env) -> None:
     now = 3_000_000_000_000
     store.workspace_conn.execute(
         "UPDATE episodes SET forget_level = 4, activity = ?, period_start = ? WHERE id = ?",
-        (float(band["up_threshold"]) + 5, now - 400 * DAY_MS, local.id),
+        (_total(band, "up_daily") + 5, now - 400 * DAY_MS, local.id),
     )
     # 基线摆到一天前：间隔在冻结上限内，这里测的是范围，不是冻结
     store.workspace_conn.execute(

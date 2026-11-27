@@ -48,25 +48,26 @@ revive_to_level = 1
 # ----------------------------------------------------------------------------
 # 遗忘等级表（0~10 共 11 档）
 # 顺序任意，程序按 level 字段排序；加一档只需新增一段 [[forget.levels]]。
-# 顶档不写 up_threshold（不能再升）；0 级不写周期（不参与周期裁定）。
-# up_threshold / down_threshold 是周期末的「活跃度总量」判据，不是分数本身。
+# 顶档不写 up_daily（不能再升）；0 级不写周期（不参与周期裁定）。
+# up_daily / down_daily 是**日均活跃度**判据：配置直接写「平均每天要攒多少」，
+# 不用拿周期天数换算 —— 裁定时程序自己折算总量 = 日均 × 本档该维度周期天数。
 #
 # 2026-11-25 重标定：以实测最高频 L5 档全周期活跃度 3.0（日均 0.43）为锚，
-# 按日均活跃度区间划档，阈值 = 日均线 × 本档**经验周期**天数：
-#   档   日均区间        经验周期   down = 低线×天数   up = 高线×天数
-#   L1   0.05~0.10       1 天       0.05               0.10
-#   L2   0.05~0.20       2 天       0.10               0.40
-#   L3   0.15~0.30       3 天       0.45               0.90
-#   L4   0.25~0.40       5 天       1.25               2.00
-#   L5   0.35~0.50       7 天       2.45               3.50
-#   L6   0.45~0.60       30 天      13.5               18.0
-#   L7   0.55~0.70       120 天     66.0               84.0
-#   L8   0.65~0.80       240 天     156.0              192.0
-#   L9   0.75~0.90       365 天     273.75             328.5
-#   L10  0.85~1.00       540 天     459.0              —（顶档）
+# 按日均活跃度区间划档：
+#   档   日均区间        经验周期   down_daily   up_daily
+#   L1   0.05~0.10       1 天       0.05         0.10
+#   L2   0.05~0.20       2 天       0.05         0.20
+#   L3   0.15~0.30       3 天       0.15         0.30
+#   L4   0.25~0.40       5 天       0.25         0.40
+#   L5   0.35~0.50       7 天       0.35         0.50
+#   L6   0.45~0.60       30 天      0.45         0.60
+#   L7   0.55~0.70       120 天     0.55         0.70
+#   L8   0.65~0.80       240 天     0.65         0.80
+#   L9   0.75~0.90       365 天     0.75         0.90
+#   L10  0.85~1.00       540 天     0.85         —（顶档）
 # 相邻档日均区间重叠 0.05，即天然滞回死区（例如 L5 日均 0.43 落在 0.35~0.50 内，稳态）。
-# 注意：阈值按经验周期折算，经历走快周期（如 L6 为 21 天），等效日均线更陡 ——
-# 与「经历忘得快」的既有设计一致。
+# 经历（episode）维度走同一套日均线，只是周期更短、裁定更频繁；
+# 等效总量要求更低（0.45×21 天 vs 0.45×30 天），但「平均每天」的标准与经验一致。
 # 分两段看，这是本表的设计意图：
 #   1~5 级 —— 短时记忆。两种周期都在 1 周以内，一天到一周就裁定一次，
 #             新条目在这里快速试错：被检索到就往上爬，没人再问就往下掉。
@@ -79,79 +80,79 @@ revive_to_level = 1
 level = 10
 period_experience_days = 540
 period_episode_days = 365
-down_threshold = 459.0
+down_daily = 0.85
 compress = "full"
 
 [[forget.levels]]
 level = 9
 period_experience_days = 365
 period_episode_days = 240
-up_threshold = 328.5
-down_threshold = 273.75
+up_daily = 0.90
+down_daily = 0.75
 compress = "full"
 
 [[forget.levels]]
 level = 8
 period_experience_days = 240
 period_episode_days = 120
-up_threshold = 192.0
-down_threshold = 156.0
+up_daily = 0.80
+down_daily = 0.65
 compress = "full"
 
 [[forget.levels]]
 level = 7
 period_experience_days = 120
 period_episode_days = 60
-up_threshold = 84.0
-down_threshold = 66.0
+up_daily = 0.70
+down_daily = 0.55
 compress = "full"
 
 [[forget.levels]]
 level = 6
 period_experience_days = 30
 period_episode_days = 21
-up_threshold = 18.0
-down_threshold = 13.5
+up_daily = 0.60
+down_daily = 0.45
 compress = "full"
 
 [[forget.levels]]
 level = 5
 period_experience_days = 7
 period_episode_days = 7
-up_threshold = 3.5
-down_threshold = 2.45
+up_daily = 0.50
+down_daily = 0.35
 compress = "full"
 
 [[forget.levels]]
 level = 4
 period_experience_days = 5
 period_episode_days = 5
-up_threshold = 2.0
-down_threshold = 1.25
+up_daily = 0.40
+down_daily = 0.25
 compress = "full"
 
 [[forget.levels]]
 level = 3
 period_experience_days = 3
 period_episode_days = 3
-up_threshold = 0.9
-down_threshold = 0.45
+up_daily = 0.30
+down_daily = 0.15
 compress = "full"
 
 [[forget.levels]]
 level = 2
 period_experience_days = 2
 period_episode_days = 2
-up_threshold = 0.4
-down_threshold = 0.1
+up_daily = 0.20
+down_daily = 0.05
 compress = "full"
 
 [[forget.levels]]
 level = 1
 period_experience_days = 1
 period_episode_days = 1
-up_threshold = 0.1
-down_threshold = 0.05
+up_daily = 0.10
+down_daily = 0.05
 compress = "sentence"
 
 [[forget.levels]]

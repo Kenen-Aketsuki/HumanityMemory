@@ -1235,9 +1235,11 @@ def _db_levels(nodes: list[dict[str, Any]]) -> list[int]:
 def _slim_level(item: dict[str, Any]) -> dict[str, Any]:
     """配置里的一档 → 星图要的那几个字段（周期取经验侧，图例上标「几天」）。
 
-    阈值（``up_threshold`` / ``down_threshold``）也带上：活跃度色标要拿它当分母，
-    「当前的活跃度相当于本档门槛的几成」——这是色标唯一有物理意义的读法。
-    顶档按配置约定没有 ``up_threshold``，缺了就不写，让下游显式退化。
+    阈值也带上：活跃度色标要拿它当分母，「当前的活跃度相当于本档门槛的几成」
+    ——这是色标唯一有物理意义的读法。配置里是**日均**线（``up_daily`` /
+    ``down_daily``），这里按经验周期折算成总量（键名保持 ``up_threshold`` /
+    ``down_threshold``，与活动度同刻度）。顶档按配置约定没有升档线，缺了就不写，
+    让下游显式退化。
     """
     level = int(item["level"])
     days = item.get("period_experience_days", item.get("period_episode_days"))
@@ -1246,10 +1248,14 @@ def _slim_level(item: dict[str, Any]) -> dict[str, Any]:
         slim["days"] = int(days)
     if item.get("compress"):
         slim["compress"] = str(item["compress"])
-    for key in ("up_threshold", "down_threshold"):
-        value = _as_float(item.get(key))
-        if value is not None:
-            slim[key] = value
+    for key, daily_key in (
+        ("up_threshold", "up_daily"),
+        ("down_threshold", "down_daily"),
+    ):
+        daily = _as_float(item.get(daily_key))
+        period = _as_float(days)
+        if daily is not None and period:
+            slim[key] = daily * period
     return slim
 
 

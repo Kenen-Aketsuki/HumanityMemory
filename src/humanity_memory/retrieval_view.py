@@ -247,7 +247,7 @@ function renderDiag(){
   if(recs.length<10)out.push(['mute','<b>样本太少</b>：只有 '+recs.length+' 次检索，下面的判断先当参考，攒到二三十次再看。']);
   if(logShare>20)out.push(['warn','<b>日志占了 '+num(logShare,0)+'% 的检索位</b>：日志不参与等级，delta 恒为 0，位置被占了却不产生推力。考虑检索时降权或过滤。']);
   if(keepNeed!=null){
-    if(keepNeed>5)out.push(['bad','<b>阈值偏苛刻</b>：维持 L'+entry.level+' 要在 '+num(entry.period,0)+' 天里被命中 <b>'+num(keepNeed,1)+' 次</b>。真实节奏达不到的话，它会一直往下掉 —— 要么调低 down_threshold，要么拉长周期。']);
+    if(keepNeed>5)out.push(['bad','<b>阈值偏苛刻</b>：维持 L'+entry.level+' 要在 '+num(entry.period,0)+' 天里被命中 <b>'+num(keepNeed,1)+' 次</b>。真实节奏达不到的话，它会一直往下掉 —— 要么调低 down_daily，要么拉长周期。']);
     else if(keepNeed<2)out.push(['ok','<b>阈值偏宽松</b>：命中 '+num(keepNeed,1)+' 次就能保住，衰减会很慢。']);
     else out.push(['ok','<b>阈值与分值相配</b>：维持 '+num(keepNeed,1)+' 次、升级 '+num(riseNeed,1)+' 次命中，落在可执行区间。']);
   }

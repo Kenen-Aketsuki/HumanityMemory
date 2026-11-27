@@ -321,7 +321,7 @@ DATA → 执行原脚本主体），老模板的 CSS/JS **一行不改**；serve
 | 遗忘等级 | `forget_level`，按 `[[forget.levels]]` 配置显示 L 档 |
 | 当前活跃度 | `activity` 实时值（复用 `reports.read_node_activity` 的读法） |
 | **距下次裁定** | 见下 |
-| 升降线 / 周期 | 来自等级表 `up_threshold` / `down_threshold` / `period_days`（前端可筛"已到期"） |
+| 升降线 / 周期 | 来自等级表 `up_daily` / `down_daily` × 本档周期天数（内存态 `up` / `down` 为折算后的周期总量）/ `period_days`（前端可筛"已到期"） |
 
 **距下次裁定时间怎么算**（关键，实时）：
 

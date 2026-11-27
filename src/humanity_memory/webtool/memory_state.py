@@ -97,8 +97,9 @@ def get(source: WebSource) -> dict[str, Any]:
                         "remain_ms": state["remain_ms"],
                         "due_code": state["code"],
                         "due_label": state["label"],
-                        "up": spec.up_threshold if spec else None,
-                        "down": spec.down_threshold if spec else None,
+                        # 日均配置 → 按本节点维度的周期折算成总量再下发
+                        "up": spec.up_total(period_kind(kind)) if spec else None,
+                        "down": spec.down_total(period_kind(kind)) if spec else None,
                         "period_days": spec.period_days(period_kind(kind)) if spec else None,
                         "predict": _predict(source, level, activity, kind),
                     }

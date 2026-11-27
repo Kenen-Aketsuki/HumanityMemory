@@ -102,8 +102,10 @@ def _node_rows(
                 "table": table,
                 "level": level,
                 "activity": round(float(row["activity"] or 0.0), 3),
-                "up_threshold": spec_row.up_threshold if spec_row else None,
-                "down_threshold": spec_row.down_threshold if spec_row else None,
+                # 对外键名保持 up_threshold/down_threshold：值是**该行维度周期**的
+                # 总量（日均 × 本档该维度周期天数），与 activity（周期总量）同刻度。
+                "up_threshold": spec_row.up_total(dimension) if spec_row else None,
+                "down_threshold": spec_row.down_total(dimension) if spec_row else None,
                 "period_days": period_days,
                 "elapsed_days": round(elapsed, 2),
                 "remaining_days": None if remaining is None else round(remaining, 2),
@@ -398,18 +400,33 @@ def latest_judge_snapshot(workspace_dir: Path, cfg: Any) -> dict[str, Any] | Non
 
 
 def level_thresholds(cfg: Any) -> list[dict[str, Any]]:
-    """当前等级表的阈值视图，供页面算「维持/升级需要几次命中」。"""
+    """当前等级表的阈值视图，供页面算「维持/升级需要几次命中」。
+
+    配置里是日均线，这里按经验周期折算成总量再给页面 —— 页面拿它和
+    单次命中得分（活跃度增量）比，两边都得是周期总量。
+    """
     levels = []
     for item in cfg.forget_levels:
         level = int(item["level"])
         if level <= 0:
             continue
+        period = item.get("period_experience_days")
+        up_daily = item.get("up_daily")
+        down_daily = item.get("down_daily")
         levels.append(
             {
                 "level": level,
-                "period": item.get("period_experience_days"),
-                "up": item.get("up_threshold"),
-                "down": item.get("down_threshold"),
+                "period": period,
+                "up": (
+                    float(up_daily) * float(period)
+                    if up_daily is not None and period
+                    else None
+                ),
+                "down": (
+                    float(down_daily) * float(period)
+                    if down_daily is not None and period
+                    else None
+                ),
             }
         )
     levels.sort(key=lambda x: x["level"])

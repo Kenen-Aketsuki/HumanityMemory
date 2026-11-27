@@ -43,23 +43,23 @@ level = 2
 level = 3
 period_experience_days = 5
 period_episode_days = 5
-down_threshold = 5.0
+down_daily = 1.0
 compress = "full"
 
 [[forget.levels]]
 level = 2
 period_experience_days = 3
 period_episode_days = 3
-up_threshold = 7.0
-down_threshold = 3.0
+up_daily = 2.0
+down_daily = 1.0
 compress = "moderate"
 
 [[forget.levels]]
 level = 1
 period_experience_days = 1
 period_episode_days = 1
-up_threshold = 4.0
-down_threshold = 1.0
+up_daily = 4.0
+down_daily = 1.0
 compress = "sentence"
 
 [[forget.levels]]
@@ -85,15 +85,15 @@ level = 2
 level = 5
 period_experience_days = 30
 period_episode_days = 30
-down_threshold = 4.0
+down_daily = 0.15
 compress = "full"
 
 [[forget.levels]]
 level = 2
 period_experience_days = 3
 period_episode_days = 3
-up_threshold = 5.0
-down_threshold = 0.5
+up_daily = 1.7
+down_daily = 0.2
 compress = "moderate"
 
 [[forget.levels]]

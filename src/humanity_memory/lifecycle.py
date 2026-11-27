@@ -129,19 +129,41 @@ def period_kind(row_kind: str | None) -> str:
 
 @dataclass(frozen=True)
 class LevelSpec:
-    """等级表的一档。字段全可缺省，缺了就是「这档没有这条规矩」。"""
+    """等级表的一档。字段全可缺省，缺了就是「这档没有这条规矩」。
+
+    升降线配置为**日均活跃度**（`up_daily` / `down_daily`）：配置者直接写
+    「平均每天要攒多少活跃度」，不用再拿周期天数换算。裁定时的实际判据是
+    周期末的活跃度**总量**，由 `up_total` / `down_total` 按维度折算：
+    总量 = 日均 × 本档该维度的周期天数。
+    """
 
     level: int
     period_experience_days: float | None = None
     period_episode_days: float | None = None
-    up_threshold: float | None = None
-    down_threshold: float | None = None
+    up_daily: float | None = None
+    down_daily: float | None = None
     compress: str | None = None
 
     def period_days(self, dimension: str) -> float | None:
         if dimension == PERIOD_EPISODE:
             return self.period_episode_days
         return self.period_experience_days
+
+    def _total(self, daily: float | None, dimension: str) -> float | None:
+        if daily is None:
+            return None
+        days = self.period_days(dimension)
+        if days is None:
+            return None
+        return daily * days
+
+    def up_total(self, dimension: str) -> float | None:
+        """升档线（周期末活跃度总量）= up_daily × 本档该维度周期天数。"""
+        return self._total(self.up_daily, dimension)
+
+    def down_total(self, dimension: str) -> float | None:
+        """降档线（周期末活跃度总量）= down_daily × 本档该维度周期天数。"""
+        return self._total(self.down_daily, dimension)
 
 
 @dataclass(frozen=True)
@@ -177,8 +199,8 @@ class LevelTable:
                 level=int(item["level"]),
                 period_experience_days=_as_float(item.get("period_experience_days")),
                 period_episode_days=_as_float(item.get("period_episode_days")),
-                up_threshold=_as_float(item.get("up_threshold")),
-                down_threshold=_as_float(item.get("down_threshold")),
+                up_daily=_as_float(item.get("up_daily")),
+                down_daily=_as_float(item.get("down_daily")),
                 compress=item.get("compress"),
             )
             specs[spec.level] = spec
@@ -245,13 +267,13 @@ class LevelTable:
             return Decision(level, "hold", "遗忘层不参与周期裁定（只能复活或删除）")
 
         activity = float(activity)
-        up = spec.up_threshold
+        up = spec.up_total(dimension)
         if up is not None and activity >= up:
             if level >= self.max_level:
                 return Decision(level, "hold", f"活跃度 {activity:.1f} ≥ {up:g}，但 {level} 已是顶档")
             return Decision(level + 1, "up", f"活跃度 {activity:.1f} ≥ 升级线 {up:g}")
 
-        down = spec.down_threshold
+        down = spec.down_total(dimension)
         if down is not None and activity < down:
             return Decision(max(0, level - 1), "down", f"活跃度 {activity:.1f} < 降级线 {down:g}")
 
