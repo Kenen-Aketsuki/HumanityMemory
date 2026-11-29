@@ -22,6 +22,20 @@ from .datasource import WebSource
 _DAY_MS = 86_400_000.0
 
 
+def _daily_activity(activity: float, period_start: int | None, now: int) -> float | None:
+    """日均活跃度 = 活跃度总量 ÷ 上次归零以来的已流逝天数（period_start → now）。
+
+    period_start 是上次裁定清零的时刻；新条目落库时它等于 created_at。
+    为空或指向未来时无法折算，返回 None（前端显示「—」）。
+    """
+    if not period_start:
+        return None
+    elapsed_ms = now - int(period_start)
+    if elapsed_ms <= 0:
+        return None
+    return round(activity / (elapsed_ms / _DAY_MS), 2)
+
+
 def _due_state(level: int, period_start: int | None, kind: str, source: WebSource, now: int) -> dict[str, Any]:
     """算一条记忆的裁定状态。返回 {code, label, remain_ms, next_ms}。"""
     if level <= 0:
@@ -91,6 +105,7 @@ def get(source: WebSource) -> dict[str, Any]:
                         "kind": kind,
                         "level": level,
                         "activity": round(activity, 2),
+                        "activity_daily": _daily_activity(activity, start, now),
                         "content": str(r["content"] or "").replace("\n", " ")[:80],
                         "period_start": start,
                         "next_judge_ms": state["next_ms"],

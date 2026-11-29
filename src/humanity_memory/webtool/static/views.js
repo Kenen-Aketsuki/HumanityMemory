@@ -43,24 +43,32 @@ function showHitTip(ev,text){
 }
 function hideHitTip(){if(hitTipEl)hitTipEl.style.display='none';}
 
-// 历史记录里的 id → 正文：懒加载缓存。null 表示「查过但没有内容」，别反复请求。
-const memCache=new Map(), memPending=new Set();
+// id → 正文：懒加载缓存。缓存里的错误提示也算查过，别反复请求。
+// memPending 存 Promise 而非 Set：并发点同一个 id 共享一次请求，且返回正文
+// 给「记忆现状」右栏这类需要等加载完成的调用方（悬停浮层仍按原样 fire-and-forget）。
+const memCache=new Map(), memPending=new Map();
 let tipHover=null;   // {id, ev} 最近一次悬停，异步回来时用它刷新浮层
 
 async function ensureMemContent(id){
-  if(memCache.has(id)||memPending.has(id))return;
-  memPending.add(id);
-  try{
-    const d=await api('/api/item?ids='+encodeURIComponent(id));
-    const it=(d.items||{})[id];
-    memCache.set(id,it?String(it.content||'（这条没有正文）')
-                     :'（库里没有这条记忆：可能已被删除或归档）');
-  }catch(e){
-    memCache.set(id,'（内容加载失败：'+e.message+'）');
-  }finally{
-    memPending.delete(id);
-  }
-  if(tipHover&&tipHover.id===id)showHitTip(tipHover.ev,memCache.get(id));
+  if(memCache.has(id))return memCache.get(id);
+  if(memPending.has(id))return memPending.get(id);
+  const p=(async()=>{
+    let text;
+    try{
+      const d=await api('/api/item?ids='+encodeURIComponent(id));
+      const it=(d.items||{})[id];
+      text=it?String(it.content||'（这条没有正文）')
+             :'（库里没有这条记忆：可能已被删除或归档）';
+    }catch(e){
+      text='（内容加载失败：'+e.message+'）';
+    }
+    memCache.set(id,text);
+    if(tipHover&&tipHover.id===id)showHitTip(tipHover.ev,text);
+    return text;
+  })();
+  memPending.set(id,p);
+  try{ return await p; }
+  finally{ memPending.delete(id); }
 }
 
 function memTip(ev,id){
@@ -331,7 +339,7 @@ window.render_review=async function(force){
 };
 
 /* ============================ 记忆现状 ============================ */
-let memData=null, memSort='id', memDir=1, memFilter='all', memQuery='';
+let memData=null, memSort='id', memDir=1, memFilter='all', memQuery='', memSelId=null;
 function fmtRemain(ms){
   if(ms==null)return '—';
   if(ms<=0)return '已到期';
@@ -359,12 +367,45 @@ window.render_memory=async function(force){
         const [v,l]=x.split('|');return '<option value="'+v+'"'+(memFilter===v?' selected':'')+'>'+l+'</option>';
       }).join('')+
     '</select></div></div>';
-  el.innerHTML=bar+'<div class="card" style="padding:0;overflow:hidden"><div class="scroll" id="memTable"></div></div>';
+  // 左右分栏：列表收窄到左半屏，右半屏展示选中条目正文；两栏各自滚动互不干扰。
+  el.innerHTML=bar+
+    '<div style="display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:1px;background:var(--line);border:1px solid var(--line)">'+
+      '<div style="background:var(--bg);min-width:0;max-height:calc(100vh - 210px);overflow:auto" id="memTable"></div>'+
+      '<div style="background:var(--bg);min-width:0;padding:14px;max-height:calc(100vh - 210px);overflow:auto" id="memDetail"></div>'+
+    '</div>';
 
-  // 可排序列：id / 类型 / 等级 / 活跃度 / 距下次裁定。点同列翻转升降，点新列回到升序。
+  // 右栏正文：列表里的 content 是 80 字摘要，完整正文走 /api/item 现查（缓存复用）。
+  // lastDetailId 避免排序/筛选重绘时无谓地重建右栏；换条目才刷新。
+  let lastDetailId=null;
+  async function showDetail(id){
+    const n=nodes.find(x=>x.id===id), box=document.getElementById('memDetail');
+    if(!n||!box)return;
+    const p=n.predict||{}, dueCls=n.due_code==='due'?'down':n.due_code==='pending'?'up':'';
+    const head='<div class="card" style="margin-bottom:10px"><div class="row" style="align-items:center">'+
+      '<span class="kv"><span class="k" style="background:'+(C[n.kind]||'#888')+'"></span>'+(NAMES[n.kind]||n.kind)+'</span>'+
+      '<span class="id">'+esc(n.id)+'</span>'+
+      '<span class="kv">L'+(n.level==null?'—':n.level)+'</span>'+
+      '<span class="kv">活跃度 <b>'+num(n.activity,2)+'</b></span>'+
+      '<span class="kv '+dueCls+'">'+esc(n.due_label)+'</span>'+
+      '<span class="kv">'+esc(p.label||'—')+'</span>'+
+    '</div></div>';
+    const cached=memCache.get(id);
+    box.innerHTML=head+
+      '<div class="card"><div class="kv" style="margin-bottom:8px">正文</div>'+
+      '<pre id="memBody" style="white-space:pre-wrap;word-break:break-word;background:var(--panel);'+
+      'border:1px solid var(--line);border-radius:6px;padding:10px;margin:0;font:13px/1.6 inherit">'+
+      (cached?esc(cached):'正文加载中…')+'</pre></div>';
+    if(cached)return;
+    const text=await ensureMemContent(id);
+    if(memSelId!==id)return;   // 期间点了别的条目：别把旧正文写回右栏
+    const pre=document.getElementById('memBody');
+    if(pre)pre.textContent=text;
+  }
+
+  // 可排序列：id / 类型 / 等级 / 活跃度 / 日均活跃度 / 距下次裁定。点同列翻转升降，点新列回到升序。
   const COLS=[['id','id'],['kind','类型'],['level','等级'],['activity','活跃度'],
-    [null,'摘要'],[null,'裁定状态'],[null,'预计裁定'],[null,'距下次裁定'],[null,'升/降线']];
-  const SORTABLE={id:1,kind:1,level:1,activity:1,remain:1};
+    ['daily','日均活跃度'],[null,'裁定状态'],[null,'预计裁定'],[null,'距下次裁定'],[null,'升/降线']];
+  const SORTABLE={id:1,kind:1,level:1,activity:1,daily:1,remain:1};
   const KIND_ORD={experience:0,episode:1,log:2,digest:3};
 
   function draw(){
@@ -372,12 +413,18 @@ window.render_memory=async function(force){
       (memFilter==='all'||n.due_code===memFilter)&&
       (!memQuery||String(n.id).toLowerCase().indexOf(memQuery)>=0));
     rows=rows.slice().sort((a,b)=>{
+      // 未计时条目没有日均，恒排在末尾，不随升降序翻转
+      if(memSort==='daily'){
+        const na=a.activity_daily==null, nb=b.activity_daily==null;
+        if(na||nb)return na?(nb?0:1):-1;
+      }
       let va,vb;
       switch(memSort){
         case 'kind':     va=KIND_ORD[a.kind]!=null?KIND_ORD[a.kind]:9;
                          vb=KIND_ORD[b.kind]!=null?KIND_ORD[b.kind]:9; break;
         case 'level':    va=(a.level==null?-1:a.level); vb=(b.level==null?-1:b.level); break;
         case 'activity': va=(Number(a.activity)||0); vb=(Number(b.activity)||0); break;
+        case 'daily':    va=Number(a.activity_daily); vb=Number(b.activity_daily); break;
         case 'remain':   // 已到期排最前，未计时的排最后，与旧排序语义一致
                          va=a.due_code==='due'?-1:(a.remain_ms==null?Infinity:a.remain_ms);
                          vb=b.due_code==='due'?-1:(b.remain_ms==null?Infinity:b.remain_ms); break;
@@ -386,13 +433,16 @@ window.render_memory=async function(force){
       const c=(typeof va==='string')?va.localeCompare(vb):va-vb;
       return c*memDir;
     });
+    // 默认选中列表第一项；筛选后若原选中项不在结果里，也回落到第一项
+    if(!rows.some(n=>n.id===memSelId))memSelId=rows.length?rows[0].id:null;
     const tr=rows.map(n=>{
       const dueCls=n.due_code==='due'?'down':n.due_code==='pending'?'up':'';
       const p=n.predict||{};
       const pCls=p.action==='up'?'up':p.action==='down'?'down':'kv';
-      return '<tr><td class="id">'+esc(n.id)+'</td><td>'+(NAMES[n.kind]||n.kind)+'</td>'+
+      return '<tr data-id="'+esc(n.id)+'"'+(n.id===memSelId?' class="sel"':'')+'>'+
+        '<td class="id">'+esc(n.id)+'</td><td>'+(NAMES[n.kind]||n.kind)+'</td>'+
         '<td>L'+(n.level==null?'—':n.level)+'</td><td>'+num(n.activity,2)+'</td>'+
-        '<td>'+esc(n.content)+'</td>'+
+        '<td>'+(n.activity_daily==null?'—':num(n.activity_daily,2))+'</td>'+
         '<td class="'+dueCls+'">'+esc(n.due_label)+'</td>'+
         '<td class="'+pCls+'"'+(p.reason?' title="裁定依据：'+esc(p.reason)+'"':'')+'>'+esc(p.label||'—')+'</td>'+
         '<td class="'+dueCls+'">'+fmtRemain(n.remain_ms)+'</td>'+
@@ -412,7 +462,19 @@ window.render_memory=async function(force){
       else{memSort=th.dataset.s;memDir=1;}
       draw();
     });
+    if(memSelId&&memSelId!==lastDetailId){lastDetailId=memSelId;showDetail(memSelId);}
   }
+  // 点条目选中：高亮行 + 右侧加载正文。事件委托挂在容器上，draw 重绘表格不用重绑。
+  document.getElementById('memTable').onclick=ev=>{
+    const tr=ev.target.closest&&ev.target.closest('tr[data-id]');
+    if(!tr)return;
+    const id=tr.dataset.id;
+    if(id===memSelId)return;
+    document.querySelectorAll('#memTable tr.sel').forEach(x=>x.classList.remove('sel'));
+    tr.classList.add('sel');
+    memSelId=id;
+    if(id!==lastDetailId){lastDetailId=id;showDetail(id);}
+  };
   document.getElementById('memFilter').onchange=e=>{memFilter=e.target.value;draw();};
   document.getElementById('memQuery').oninput=e=>{memQuery=e.target.value.trim().toLowerCase();draw();};
   draw();

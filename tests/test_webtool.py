@@ -18,6 +18,7 @@ from __future__ import annotations
 import json
 import os
 import sqlite3
+import time
 from pathlib import Path
 
 import pytest
@@ -385,6 +386,26 @@ def test_memory_countdown_matches_is_due() -> None:
         assert mismatch == 0, f"{mismatch}/{checked} 条倒计时判据与 is_due 不一致"
     finally:
         conn.close()
+
+
+def test_memory_daily_activity_uses_elapsed_days(lib) -> None:
+    """日均活跃度 = 总活跃度 ÷ 上次归零（period_start）起已流逝天数；未计时条目没有日均。"""
+    store, library_dir = lib
+    now = int(time.time() * 1000)
+    a = store.write_memory("日均测试：两天攒 8 点活跃度")
+    b = store.write_memory("日均测试：尚未开始计时")
+    conn = store.workspace_conn
+    conn.execute(
+        "UPDATE knowledge SET activity=8.0, period_start=? WHERE id=?",
+        (now - 2 * DAY_MS, a.id),
+    )
+    conn.execute("UPDATE knowledge SET period_start=NULL WHERE id=?", (b.id,))
+    conn.commit()
+
+    nodes = {n["id"]: n for n in memory_state.get(WebSource(library_dir))["nodes"]}
+    assert nodes[a.id]["activity"] == 8.0
+    assert nodes[a.id]["activity_daily"] == pytest.approx(4.0, abs=0.01)
+    assert nodes[b.id]["activity_daily"] is None, "period_start 为空不该硬算出日均"
 
 
 # ---------------------------------------------------------------- 6. API 契约

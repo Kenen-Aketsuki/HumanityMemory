@@ -317,9 +317,10 @@ DATA → 执行原脚本主体），老模板的 CSS/JS **一行不改**；serve
 
 | 列 | 数据源 / 算法 |
 | --- | --- |
-| `id` / 类型 / 内容摘要 | `knowledge` / `episodes` 当前行（同星图的 `read_nodes`） |
+| `id` / 类型 | `knowledge` / `episodes` 当前行（同星图的 `read_nodes`） |
 | 遗忘等级 | `forget_level`，按 `[[forget.levels]]` 配置显示 L 档 |
 | 当前活跃度 | `activity` 实时值（复用 `reports.read_node_activity` 的读法） |
+| 日均活跃度 | `activity ÷ (now − period_start)` 折算天数；`period_start` 是上次裁定归零时刻，新条目即创建时间。为空或指向未来显示「—」。与升/降线（日均 × 周期天数）的口径不同：前者按实际已流逝时间，后者按配置周期。 |
 | **距下次裁定** | 见下 |
 | 升降线 / 周期 | 来自等级表 `up_daily` / `down_daily` × 本档周期天数（内存态 `up` / `down` 为折算后的周期总量）/ `period_days`（前端可筛"已到期"） |
 

@@ -40,6 +40,9 @@ th{color:var(--muted);font-weight:500;text-align:left;padding:7px 9px;border-bot
 td{padding:7px 9px;border-bottom:1px solid #161d27;vertical-align:top}
 /* 条目行悬浮高亮：行多时视线要能锁定当前行（复盘/记忆现状/检索测试的表格共用） */
 tbody tr:hover td{background:var(--hover)}
+/* 记忆现状：左栏列表点选后高亮，首行默认选中 */
+tbody tr.sel td{background:#1b2838}
+tbody tr.sel td:first-child{box-shadow:inset 3px 0 0 var(--exp)}
 th[data-s]:hover{color:var(--text)}
 .id{font-family:ui-monospace,Consolas,monospace;color:var(--muted);font-size:11px}
 /* 悬停记忆 ID 看正文：虚线底标 + help 光标，提示这一列可以悬停（浮层不挡点击） */
