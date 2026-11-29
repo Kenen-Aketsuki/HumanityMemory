@@ -1634,7 +1634,10 @@ def build_parser() -> argparse.ArgumentParser:
             "省略 = 列出 registry 里全部已登记的库，页面右上角下拉切换"
         ),
     )
-    p_an.add_argument("--port", type=int, default=8765, help="监听端口（默认 8765）")
+    p_an.add_argument(
+        "--port", type=int, default=8765,
+        help="起始监听端口（默认 8765；被无关进程占用时自动顺延避让）",
+    )
     p_an.add_argument("--no-browser", action="store_true", help="不自动打开浏览器")
     p_an.set_defaults(func=cmd_analyze)
 

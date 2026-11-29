@@ -734,3 +734,189 @@ def test_hover_tip_wired_on_recall_and_review_pages() -> None:
         contents={"x_1": "内联正文"},
     )
     assert '"contents":{"x_1":"内联正文"}' in html
+
+
+# ---------------------------------------------------------------- 12. 单实例 + 控制台 URL
+
+
+def test_single_instance_guard_detects_live_server(lib, tmp_path: Path, monkeypatch) -> None:
+    """锁被活实例占着时重复抢锁必须失败，并带回对方真实 URL；退出后锁自动清掉。"""
+    import threading
+    import urllib.request
+
+    from humanity_memory.webtool import server as srvmod
+    from humanity_memory.webtool import single_instance
+
+    store, library_dir = lib
+    lock = tmp_path / "analyze.lock"
+    monkeypatch.setattr(single_instance, "lock_path", lambda: lock)
+
+    srv = srvmod.WebServer(("127.0.0.1", 0), WebSource(library_dir))
+    port = srv.server_address[1]
+    url = f"http://127.0.0.1:{port}"
+    t = threading.Thread(target=srv.serve_forever, daemon=True)
+    t.start()
+    try:
+        with single_instance.guard(url, port):
+            info = single_instance.running_instance()
+            assert info is not None
+            assert info["url"] == url
+            assert info["pid"] == os.getpid()
+            with urllib.request.urlopen(url + "/api/status", timeout=5) as r:
+                assert "starmap" in json.loads(r.read())
+
+            with pytest.raises(single_instance.AlreadyRunning) as exc:
+                with single_instance.guard("http://127.0.0.1:1", 1):
+                    pytest.fail("已有活实例时不该拿到锁")
+            assert exc.value.url == url
+    finally:
+        srv.shutdown()
+        srv.server_close()
+        t.join(timeout=5)
+
+    assert not lock.exists(), "退出后锁文件必须清掉，否则下次启动被误判成已有实例"
+    assert single_instance.running_instance() is None
+
+
+def test_single_instance_guard_clears_stale_lock(tmp_path: Path, monkeypatch) -> None:
+    """崩溃残留的锁（指向打不通的地址）要能被下一次启动接管，不能永久锁死。"""
+    from humanity_memory.webtool import single_instance
+
+    lock = tmp_path / "analyze.lock"
+    monkeypatch.setattr(single_instance, "lock_path", lambda: lock)
+    lock.write_text(json.dumps({"url": "http://127.0.0.1:1", "pid": 999999}), encoding="utf-8")
+
+    with single_instance.guard("http://127.0.0.1:8765", 8765):
+        info = json.loads(lock.read_text(encoding="utf-8"))
+        assert info["pid"] == os.getpid()
+        assert info["url"] == "http://127.0.0.1:8765"
+    assert not lock.exists()
+
+
+def test_serve_already_running_prints_url_and_exits(monkeypatch, capsys) -> None:
+    """重复启动时控制台给出在跑的网页路径，退出码 4，且不进入 bind/serve。"""
+    from humanity_memory.webtool import server as srvmod
+
+    seen: list = []
+    monkeypatch.setattr(
+        srvmod.single_instance,
+        "running_instance",
+        lambda *a, **k: {"url": "http://127.0.0.1:8123", "pid": 4242},
+    )
+    monkeypatch.setattr(srvmod, "SourcePool", lambda *a, **k: seen.append("pool"))
+    monkeypatch.setattr(srvmod, "WebServer", lambda *a, **k: seen.append("server"))
+
+    rc = srvmod.serve(port=9999, open_browser=False)
+    out = capsys.readouterr().out
+
+    assert rc == srvmod.ALREADY_RUNNING_EXIT
+    assert "http://127.0.0.1:8123" in out
+    assert "没有启动第二个进程" in out
+    assert "记忆观测台已启动" not in out
+    assert seen == [], "已有实例时不该建池、不该 bind"
+
+
+def test_serve_prints_actual_url_and_releases_lock(lib, tmp_path: Path, monkeypatch, capsys) -> None:
+    """控制台打印的是实际监听端口的 URL；退出后锁和 server 都收干净。"""
+    from humanity_memory.webtool import server as srvmod
+    from humanity_memory.webtool import single_instance
+
+    store, library_dir = lib
+    lock = tmp_path / "analyze.lock"
+    monkeypatch.setattr(single_instance, "lock_path", lambda: lock)
+    # 隔离本机可能真在跑的 8765，别让探活误判成已有实例
+    monkeypatch.setattr(single_instance, "_probe", lambda url: False)
+    opened: list[str] = []
+    monkeypatch.setattr(srvmod.webbrowser, "open", lambda url: opened.append(url))
+
+    class FakeServer:
+        def __init__(self, addr, pool):
+            assert addr == ("127.0.0.1", 0)
+            self.server_address = ("127.0.0.1", 8765)  # 模拟 listen(0) 拿到的实际端口
+            self.closed = False
+
+        def serve_forever(self, poll_interval: float = 0.3) -> None:
+            return
+
+        def server_close(self) -> None:
+            self.closed = True
+
+    holder: list[FakeServer] = []
+    real_webserver = srvmod.WebServer
+
+    def make_fake(addr, pool):
+        s = FakeServer(addr, pool)
+        holder.append(s)
+        return s
+
+    monkeypatch.setattr(srvmod, "WebServer", make_fake)
+    try:
+        rc = srvmod.serve(library_dir, port=0, open_browser=True)
+    finally:
+        monkeypatch.setattr(srvmod, "WebServer", real_webserver)
+    out = capsys.readouterr().out
+
+    assert rc == 0
+    assert "网页路径：http://127.0.0.1:8765" in out
+    assert opened == ["http://127.0.0.1:8765"]
+    assert holder and holder[0].closed
+    assert not lock.exists()
+
+
+def test_serve_auto_avoids_busy_port(lib, tmp_path: Path, monkeypatch, capsys) -> None:
+    """起始端口被无关进程占着要自动顺延，并在控制台如实打印避让与实际 URL。"""
+    from humanity_memory.webtool import server as srvmod
+    from humanity_memory.webtool import single_instance
+
+    store, library_dir = lib
+    lock = tmp_path / "analyze.lock"
+    monkeypatch.setattr(single_instance, "lock_path", lambda: lock)
+    monkeypatch.setattr(single_instance, "_probe", lambda url: False)
+    monkeypatch.setattr(srvmod.webbrowser, "open", lambda url: None)
+
+    attempts: list[int] = []
+
+    class FakeServer:
+        def __init__(self, addr, pool):
+            attempts.append(addr[1])
+            if addr[1] == 8765:
+                raise OSError("busy")
+            self.server_address = addr
+            self.closed = False
+
+        def serve_forever(self, poll_interval: float = 0.3) -> None:
+            return
+
+        def server_close(self) -> None:
+            self.closed = True
+
+    monkeypatch.setattr(srvmod, "WebServer", FakeServer)
+    rc = srvmod.serve(library_dir, port=8765, open_browser=False)
+    out = capsys.readouterr().out
+
+    assert rc == 0
+    assert attempts == [8765, 8766]
+    assert "端口 8765 被占用，已自动避让到 8766" in out
+    assert "网页路径：http://127.0.0.1:8766" in out
+    assert not lock.exists()
+
+
+def test_serve_gives_up_after_port_tries(lib, tmp_path: Path, monkeypatch) -> None:
+    """连续多个端口都被占时要明确报错，不许无限顺延。"""
+    from humanity_memory.webtool.datasource import SourceError
+    from humanity_memory.webtool import server as srvmod
+    from humanity_memory.webtool import single_instance
+
+    store, library_dir = lib
+    monkeypatch.setattr(single_instance, "lock_path", lambda: tmp_path / "analyze.lock")
+    monkeypatch.setattr(single_instance, "_probe", lambda url: False)
+    monkeypatch.setattr(srvmod, "MAX_PORT_TRIES", 3)
+
+    def always_busy(addr, pool):
+        raise OSError("busy")
+
+    monkeypatch.setattr(srvmod, "WebServer", always_busy)
+    with pytest.raises(SourceError) as exc:
+        srvmod.serve(library_dir, port=9000, open_browser=False)
+    assert "停止避让" in str(exc.value)
+    assert "--port" in str(exc.value)

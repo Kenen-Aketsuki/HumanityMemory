@@ -20,7 +20,8 @@
 | 后端 | Python 标准库 `http.server`，只监听 `127.0.0.1`，全程只读 |
 | 前端 | 单页 HTML（统一外壳 + 5 个视图），无 CDN、无外部依赖、断网可用 |
 | 实时性 | 前端轮询数据源签名，库/报告一变就重新拉对应视图，不缓存陈旧快照 |
-| 进程生命周期 | 用户掌控：Ctrl+C 优雅退出（心跳探活已移除，避免前端切后台被节流导致后端误杀） |
+| 进程生命周期 | 用户掌控：Ctrl+C 优雅退出（心跳探活已移除，避免前端切后台被节流导致后端误杀）；全局单实例，重复启动只打印已在跑的网页路径并以退出码 4 结束 |
+| 控制台反馈 | 启动时最后一行打印网页路径 `http://127.0.0.1:<实际端口>`（用 listen(0) 时也如实显示） |
 | 五大视图 | ① 星图可视化（现有）② recall 历史分析（现有）③ **复盘记录**（按天，原 judge 历史扩展）④ **记忆现状**（实时，新）⑤ 检索测试（全新） |
 
 **明确不做**：不改记忆本体、不写活跃度、不写检索日志、不触发裁定、不接外部服务。
@@ -170,13 +171,22 @@ humanity-memory analyze [target] [--port 8765] [--no-browser]
 
 ### 4.2 启动动作
 
-1. 解析 target → layout，校验 `workspace.db` 存在且 schema 可读；
-2. 探测 `retrieval/`、`reports/judge/` 是否存在（缺失记为"暂无数据"，非致命）；
-3. 起 `ThreadingHTTPServer(("127.0.0.1", port), Handler)`；
-4. 打印 `http://127.0.0.1:<port>`；`--no-browser` 之外则调默认浏览器打开；
-5. Ctrl+C 走 `shutdown()` 优雅退出，无临时文件残留。
+1. 先探活：GET 已有实例的 `/api/status`，确认是观测台就直接打印它的 URL 退出（码 4），**不建池、不 bind**；
+2. 解析 target → layout，校验 `workspace.db` 存在且 schema 可读；
+3. 探测 `retrieval/`、`reports/judge/` 是否存在（缺失记为"暂无数据"，非致命）；
+4. 起 `ThreadingHTTPServer(("127.0.0.1", port), Handler)`；起始端口被**无关进程**占用时
+   自动往后顺延（最多 20 个），控制台会写明「已自动避让到 <实际端口>」；
+5. 拿全局单实例锁（系统 TEMP 下的锁文件 + HTTP 探活，只写 TEMP，不进库目录）；锁里记 pid / url / port；
+6. 控制台最后一行打印 `http://127.0.0.1:<实际监听端口>`；`--no-browser` 之外则调默认浏览器打开；
+7. Ctrl+C 走 `shutdown()` 优雅退出，锁文件与 server 一并收干净。
 
-> 端口被占：默认 8765，失败时提示 `--port <其它>`，不静默换端口。
+> **进程唯一**：同一用户同时只允许一个 analyze 后端，换 `--port` 也绕不过去。重复启动时
+> 新控制台显示的是**在跑的那个实例**的网页路径，并提示去原控制台按 Ctrl+C；`analyze.bat`
+> 收到退出码 4 会暂停，免得窗口一闪而过。
+>
+> **端口避让保留**：端口冲突只分两种——撞上另一个观测台走单实例分支（码 4，报告对方的
+> URL）；被无关程序占着则自动顺延起始端口，最多试 20 个。避让不是静默的，控制台和 URL
+> 都显示实际端口；全被占满才报错并提示 `--port <其它>` 重新指定起始端口。
 
 ### 4.3 库切换（不依赖启动参数、不依赖 token）
 
@@ -449,7 +459,8 @@ POST /api/search-test  {"query": "...", "limit": 8, "kinds": null,
 | 文件 | 职责 | 性质 |
 | --- | --- | --- |
 | `src/humanity_memory/webtool/__init__.py` | 包 | 新增 |
-| `src/humanity_memory/webtool/server.py` | HTTP 路由 / 请求处理 / 启动 | 新增 |
+| `src/humanity_memory/webtool/server.py` | HTTP 路由 / 请求处理 / 启动 / 控制台 URL | 新增 |
+| `src/humanity_memory/webtool/single_instance.py` | 全局单实例锁（TEMP 锁文件 + `/api/status` 探活）+ 已有实例 URL 回传 | 新增 |
 | `src/humanity_memory/webtool/datasource.py` | target 定位 + 各视图取数适配（含表名兼容）+ 库标签 | 新增 |
 | `src/humanity_memory/webtool/libraries.py` | 库清单（registry + libraries 兜底）+ `SourcePool` 运行时切库 | 新增 |
 | `src/humanity_memory/webtool/simulate.py` | 检索测试（search + 模拟 delta，无写入） | 新增 |

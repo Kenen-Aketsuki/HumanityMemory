@@ -18,10 +18,17 @@ from pathlib import Path
 from typing import Any, Callable
 from urllib.parse import parse_qs, urlparse
 
+from . import single_instance
 from .datasource import SourceError, WebSource
 from .libraries import LibraryNotFound, SourcePool
 
 _STATIC_DIR = Path(__file__).parent / "static"
+
+# CLI 退出码：4 = 已有实例在跑，本次没有启动第二个进程（3 已被「库版本不符」占用）
+ALREADY_RUNNING_EXIT = 4
+
+# 起始端口被无关进程占用时，最多再往后试多少个端口（端口避让，非静默）
+MAX_PORT_TRIES = 20
 
 
 class APIError(Exception):
@@ -218,6 +225,15 @@ class WebServer(ThreadingHTTPServer):
         super().__init__(addr, Handler)
 
 
+def _print_existing(url: str, pid: int | None) -> None:
+    """重复启动时的控制台提示：给出在跑的那个网页路径，而不是端口错误。"""
+    print("记忆观测台已经在运行，没有启动第二个进程。")
+    print(f"  网页路径：{url}")
+    if pid:
+        print(f"  运行中的进程 PID：{pid}")
+    print("  要停止：切到原来那个控制台按 Ctrl+C")
+
+
 def serve(
     target: str | Path | None = None,
     *,
@@ -226,40 +242,84 @@ def serve(
 ) -> int:
     """启动本地服务：Ctrl+C 优雅退出。返回进程退出码。
 
+    全局单实例：抢不到锁（或探到已有活服务）时不 bind、不启线程，打印对方的
+    网页路径后以 :data:`ALREADY_RUNNING_EXIT` 退出。锁只写在系统 TEMP，不碰库。
+
+    端口避让照旧保留：起始端口被**无关进程**占用时，自动往后试若干端口；
+    只有撞上另一个观测台才走单实例分支。实际端口会出现在控制台 URL 里。
+
     `target` 省略 = 从 registry 取全部已登记的库，页面右上角下拉切换；
     给了 target 仍然照旧（拖拽一个项目 / token / 库目录 / db 直接看那一个），
     只是它同时也会出现在下拉里，随时能切走。
     """
+    # 先探活：同端口重复启动时，别先撞 bind 失败而错过「已有实例」这条更有用的信息
+    existing = single_instance.running_instance()
+    if existing:
+        _print_existing(existing["url"], existing.get("pid"))
+        return ALREADY_RUNNING_EXIT
+
     pool = SourcePool(target)
-    try:
-        server = WebServer(("127.0.0.1", port), pool)
-    except OSError as exc:
-        raise SourceError("port_busy", f"端口 {port} 被占用：{exc}\n换一个：--port <其它>") from exc
-
-    src = pool.source
-    url = f"http://127.0.0.1:{port}"
-    print(f"记忆观测台已启动：{url}")
-    print(f"  当前库：{pool.current_label}")
-    print(f"  数据源：{src.db}")
-    print(f"  库目录：{src.library_dir}")
-    if src.cfg_error:
-        print(f"  配置提示：{src.cfg_error}（已退回默认参数）")
-    usable = sum(1 for e in pool.entries if e.ok)
-    print(f"  可切换的库：{usable} 个（页面右上角下拉选择）")
-    for warning in pool.warnings:
-        print(f"  提示：{warning}")
-    print("  只读模式：不写库、不改活跃度、不写检索日志")
-    print("  按 Ctrl+C 退出")
-    if open_browser:
+    server = None
+    avoided_from: int | None = None
+    busy: list[int] = []
+    for candidate in range(port, port + MAX_PORT_TRIES):
+        if candidate > 65535:
+            break
         try:
-            webbrowser.open(url)
-        except Exception:  # noqa: BLE001 - 打不开浏览器不影响服务
-            pass
+            server = WebServer(("127.0.0.1", candidate), pool)
+        except OSError:
+            busy.append(candidate)
+            # 极小概率：探活时对方还没建好锁。撞的是观测台就别避让，按单实例处理
+            existing = single_instance.running_instance()
+            if existing:
+                _print_existing(existing["url"], existing.get("pid"))
+                return ALREADY_RUNNING_EXIT
+            continue
+        if candidate != port:
+            avoided_from = port
+        break
+    if server is None:
+        shown = ", ".join(str(p) for p in busy[:5]) + ("…" if len(busy) > 5 else "")
+        raise SourceError(
+            "port_busy",
+            f"端口 {shown} 连续 {len(busy)} 个都被占用，已停止避让；"
+            "可用 --port <其它> 指定起始端口",
+        )
 
+    actual_port = server.server_address[1]
+    url = f"http://127.0.0.1:{actual_port}"
     try:
-        server.serve_forever(poll_interval=0.3)
-    except KeyboardInterrupt:
-        print("\n正在退出…")
+        with single_instance.guard(url, actual_port):
+            src = pool.source
+            print("记忆观测台已启动")
+            if avoided_from is not None:
+                print(f"  端口 {avoided_from} 被占用，已自动避让到 {actual_port}")
+            print(f"  当前库：{pool.current_label}")
+            print(f"  数据源：{src.db}")
+            print(f"  库目录：{src.library_dir}")
+            if src.cfg_error:
+                print(f"  配置提示：{src.cfg_error}（已退回默认参数）")
+            usable = sum(1 for e in pool.entries if e.ok)
+            print(f"  可切换的库：{usable} 个（页面右上角下拉选择）")
+            for warning in pool.warnings:
+                print(f"  提示：{warning}")
+            print("  只读模式：不写库、不改活跃度、不写检索日志")
+            # 放在最后一行：控制台一打开就能看见网页路径，不用往上翻
+            print(f"\n网页路径：{url}")
+            print("按 Ctrl+C 退出")
+            if open_browser:
+                try:
+                    webbrowser.open(url)
+                except Exception:  # noqa: BLE001 - 打不开浏览器不影响服务
+                    pass
+
+            try:
+                server.serve_forever(poll_interval=0.3)
+            except KeyboardInterrupt:
+                print("\n正在退出…")
+    except single_instance.AlreadyRunning as exc:
+        _print_existing(exc.url, exc.pid)
+        return ALREADY_RUNNING_EXIT
     finally:
         server.server_close()
     return 0

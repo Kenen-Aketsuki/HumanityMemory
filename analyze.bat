@@ -63,15 +63,22 @@ if defined HM_TARGET (
 ) else (
   echo Opening observatory for: all registered libraries ^(switch in the top-right dropdown^)
 )
-echo URL: http://127.0.0.1:%HM_ANALYZE_PORT%
+echo Start port: %HM_ANALYZE_PORT% (actual URL is printed by the server below)
 echo   (press Ctrl+C in this window to stop the server)
 echo.
 
 "%HM_CLI%" analyze %HM_TARGET% --port %HM_ANALYZE_PORT%
-if errorlevel 1 (
+set "RC=%ERRORLEVEL%"
+if "%RC%"=="4" (
+  echo.
+  echo Observatory already running. URL was printed above; no second process started.
+  pause
+  endlocal & exit /b 0
+)
+if not "%RC%"=="0" (
   echo.
   echo [ERROR] Observatory exited with an error, see the message above.
   pause
-  exit /b 1
+  endlocal & exit /b 1
 )
-endlocal
+endlocal & exit /b 0
