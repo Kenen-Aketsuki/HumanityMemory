@@ -52,22 +52,19 @@ revive_to_level = 1
 # up_daily / down_daily 是**日均活跃度**判据：配置直接写「平均每天要攒多少」，
 # 不用拿周期天数换算 —— 裁定时程序自己折算总量 = 日均 × 本档该维度周期天数。
 #
-# 2026-11-25 重标定：以实测最高频 L5 档全周期活跃度 3.0（日均 0.43）为锚，
-# 按日均活跃度区间划档：
-#   档   日均区间        经验周期   down_daily   up_daily
-#   L1   0.05~0.10       1 天       0.05         0.10
-#   L2   0.05~0.20       2 天       0.05         0.20
-#   L3   0.15~0.30       3 天       0.15         0.30
-#   L4   0.25~0.40       5 天       0.25         0.40
-#   L5   0.35~0.50       7 天       0.35         0.50
-#   L6   0.45~0.60       30 天      0.45         0.60
-#   L7   0.55~0.70       120 天     0.55         0.70
-#   L8   0.65~0.80       240 天     0.65         0.80
-#   L9   0.75~0.90       365 天     0.75         0.90
-#   L10  0.85~1.00       540 天     0.85         —（顶档）
-# 相邻档日均区间重叠 0.05，即天然滞回死区（例如 L5 日均 0.43 落在 0.35~0.50 内，稳态）。
-# 经历（episode）维度走同一套日均线，只是周期更短、裁定更频繁；
-# 等效总量要求更低（0.45×21 天 vs 0.45×30 天），但「平均每天」的标准与经验一致。
+# 2026-11-30 手调日均阈值（取代 11-25 标定表）：
+#   档    up_daily   down_daily
+#   L1    0.50       0.01
+#   L2    0.15       0.01
+#   L3    0.25       0.10
+#   L4    0.35       0.20
+#   L5    0.40       0.30
+#   L6~L10 循环沿用 L1~L5 的组合：L6=L1、L7=L2、L8=L3、L9=L4、L10=L5。
+#
+# down_daily = 0.01 的语义：降档判据是「周期末活跃总量 < 0.01 × 周期天数」，
+# 单周期内几乎任意一次有效命中就够保级 —— L1/L2/L6/L7 是**接近只升不降**的
+# 保底档，只有整个周期彻底无人问津才逐级下坠。遗忘层（0 级）保留涓涓细流：
+# 长期完全不被检索的记忆仍会缓慢沉底，但速度远慢于旧表。
 # 分两段看，这是本表的设计意图：
 #   1~5 级 —— 短时记忆。两种周期都在 1 周以内，一天到一周就裁定一次，
 #             新条目在这里快速试错：被检索到就往上爬，没人再问就往下掉。
@@ -80,79 +77,79 @@ revive_to_level = 1
 level = 10
 period_experience_days = 540
 period_episode_days = 365
-down_daily = 0.85
+down_daily = 0.30
 compress = "full"
 
 [[forget.levels]]
 level = 9
 period_experience_days = 365
 period_episode_days = 240
-up_daily = 0.90
-down_daily = 0.75
+up_daily = 0.35
+down_daily = 0.20
 compress = "full"
 
 [[forget.levels]]
 level = 8
 period_experience_days = 240
 period_episode_days = 120
-up_daily = 0.80
-down_daily = 0.65
+up_daily = 0.25
+down_daily = 0.10
 compress = "full"
 
 [[forget.levels]]
 level = 7
 period_experience_days = 120
 period_episode_days = 60
-up_daily = 0.70
-down_daily = 0.55
+up_daily = 0.15
+down_daily = 0.01
 compress = "full"
 
 [[forget.levels]]
 level = 6
 period_experience_days = 30
 period_episode_days = 21
-up_daily = 0.60
-down_daily = 0.45
+up_daily = 0.50
+down_daily = 0.01
 compress = "full"
 
 [[forget.levels]]
 level = 5
 period_experience_days = 7
 period_episode_days = 7
-up_daily = 0.50
-down_daily = 0.35
+up_daily = 0.40
+down_daily = 0.30
 compress = "full"
 
 [[forget.levels]]
 level = 4
 period_experience_days = 5
 period_episode_days = 5
-up_daily = 0.40
-down_daily = 0.25
+up_daily = 0.35
+down_daily = 0.20
 compress = "full"
 
 [[forget.levels]]
 level = 3
 period_experience_days = 3
 period_episode_days = 3
-up_daily = 0.30
-down_daily = 0.15
+up_daily = 0.25
+down_daily = 0.10
 compress = "full"
 
 [[forget.levels]]
 level = 2
 period_experience_days = 2
 period_episode_days = 2
-up_daily = 0.20
-down_daily = 0.05
+up_daily = 0.15
+down_daily = 0.01
 compress = "full"
 
 [[forget.levels]]
 level = 1
 period_experience_days = 1
 period_episode_days = 1
-up_daily = 0.10
-down_daily = 0.05
+up_daily = 0.50
+down_daily = 0.01
 compress = "sentence"
 
 [[forget.levels]]
