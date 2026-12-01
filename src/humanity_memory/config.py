@@ -649,6 +649,15 @@ class Config:
         return _optional(self.settings, "confidence", default={}) or {}
 
     @property
+    def lock_settings(self) -> dict[str, Any]:
+        """`[lock]` 段：库级写锁 + 写入队列。
+
+        与 `[review]` 同样走 `_optional`：老库的配置没有这一段，只该退化成
+        代码默认值，不该让 server 起不来。真正的值在 `memory.default.toml`。
+        """
+        return _optional(self.settings, "lock", default={}) or {}
+
+    @property
     def review_settings(self) -> dict[str, Any]:
         """`[review]` 段：复盘闸门 —— 决定 `memory_search` 什么时候放行。
 

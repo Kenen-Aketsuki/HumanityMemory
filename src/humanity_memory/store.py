@@ -30,6 +30,15 @@ from .config import Config
 from .confidence import ConfidenceCurve
 from .db import get_meta, open_db, set_meta, transaction
 from .embeddings import EmbeddingProvider
+from .locks import (
+    DEFAULT_MAX_ATTEMPTS,
+    DEFAULT_REPLAY_TIMEOUT,
+    DEFAULT_STALE,
+    DEFAULT_WAIT,
+    LibraryLock,
+    QueueRejected,
+    QueueTimeout,
+)
 from .lifecycle import (
     DAY_MS,
     LevelTable,
@@ -405,6 +414,17 @@ class MemoryStore:
         self.workspace_conn = (
             open_db(layout.workspace_db, cfg) if layout.workspace_db else None
         )
+        # 库级写锁：作用域是库目录，覆盖所有映射到这个库的工作区。
+        # 开关从 [lock] 读，老配置缺段则退化成 enabled=true（默认上锁）。
+        lock_cfg = cfg.lock_settings
+        self.lock_enabled = bool(lock_cfg.get("enabled", True))
+        self.lock = LibraryLock(
+            layout.library_dir,
+            wait_seconds=float(lock_cfg.get("wait_seconds", DEFAULT_WAIT)),
+            stale_seconds=float(lock_cfg.get("stale_seconds", DEFAULT_STALE)),
+            replay_timeout=float(lock_cfg.get("replay_timeout", DEFAULT_REPLAY_TIMEOUT)),
+            max_attempts=int(lock_cfg.get("max_attempts", DEFAULT_MAX_ATTEMPTS)),
+        )
         try:
             self.vec_source = (
                 get_meta(self.workspace_conn, "vec_source")
@@ -454,6 +474,52 @@ class MemoryStore:
             raise ScopeError("当前目录没有 .ai_memory 工作区")
         return [("workspace", self.workspace_conn)]
 
+    # ================================================================ 写入锁
+
+    def _replay_op(self, op: str, payload: dict[str, Any]) -> Any:
+        """把队列项打回真实写入实现（unlocked 版，不再过守卫）。"""
+        if op == "log_append":
+            return self._append_log_unlocked(**payload)
+        if op == "memory_write":
+            return self._write_memory_unlocked(**payload)
+        raise QueueRejected(f"未知的队列操作 {op!r}")
+
+    def _drain_if_owned(self) -> None:
+        """持锁时先排空队列。递归守卫用 `_draining` 标记挡住自己。"""
+        if self.lock._draining or not self.lock_enabled:
+            return
+        self.lock._draining = True
+        try:
+            self.lock.drain_queue(self._replay_op)
+        finally:
+            self.lock._draining = False
+
+    def _guarded_write(self, op: str, payload: dict[str, Any]) -> Any:
+        """写路径统一守卫：抢锁 → 排空 → 写；抢不到则入队并等回放。
+
+        队列项带一个预生成的 `op_id`；回放时照常写入，标记里记下真实条目 id，
+        等回放完成按 id 取回对象返回 —— 调用方契约不变（拿到的仍是真实对象）。
+        """
+        if not self.lock_enabled:
+            return self._replay_op(op, payload)
+
+        with self.lock.held() as got:
+            if got:
+                self._drain_if_owned()
+                return self._replay_op(op, payload)
+
+        # 没抢到锁：只有 append-only 操作能入队，有副作用的拒绝
+        oid = self.lock.queue_put(op, payload)
+        if not self.lock.wait_applied(oid):
+            raise QueueTimeout(
+                f"写入已入队（{oid}），等待 {self.lock.replay_timeout:g}s 未见回放完成；"
+                "记忆没有丢，下一个拿到库锁的进程会补齐。"
+            )
+        item_id = self.lock.applied_item_id(oid)
+        if item_id is None:
+            return None
+        return self.get_log(item_id) if op == "log_append" else self.get(item_id)
+
     # ================================================================ 写入
 
     def write_memory(
@@ -474,7 +540,7 @@ class MemoryStore:
         digest_id: str | None = None,
         allow_duplicate: bool = False,
     ) -> Experience | Episode:
-        """按类型分派的唯一写入口。
+        """按类型分派的唯一写入口（带库锁守卫）。
 
         判据只有一条：**它是否需要回答「什么时候发生的」**。
         需要 → episode（必须带 at，由条目自己承载时间）；不需要 → experience。
@@ -485,6 +551,53 @@ class MemoryStore:
         经验会先查重（§5.3）：命中就转强化，返回的是既有条目、`deduped=True`。
         `invalidates` 非空时自动跳过查重 —— 「我这条取代旧的」本来就该和被取代者相似。
         """
+        # 有副作用的写（invalidates 会改旧条目）不允许入队，只能同步抢锁。
+        if invalidates and not self.lock_enabled:
+            return self._write_memory_unlocked(
+                content, kind=kind, tags=tags, importance=importance,
+                confidence=confidence, scope=scope, source=source,
+                valid_at=valid_at, meta=meta, at=at, day=day, digest_id=digest_id,
+                allow_duplicate=allow_duplicate, invalidates=invalidates,
+            )
+        payload: dict[str, Any] = {
+            "content": content, "kind": kind, "tags": list(tags or []),
+            "importance": importance, "confidence": confidence, "scope": scope,
+            "source": source, "valid_at": valid_at, "meta": meta, "at": at,
+            "day": day, "digest_id": digest_id, "allow_duplicate": allow_duplicate,
+        }
+        if invalidates:
+            # 有副作用：持锁同步写，不进队列（回放两次会失效两次）
+            with self.lock.held() as got:
+                if not got:
+                    raise QueueRejected("带 invalidates 的写入需要库锁，抢锁超时")
+                self._drain_if_owned()
+                return self._write_memory_unlocked(
+                    content, kind=kind, tags=tags, importance=importance,
+                    confidence=confidence, scope=scope, source=source,
+                    valid_at=valid_at, meta=meta, at=at, day=day, digest_id=digest_id,
+                    allow_duplicate=allow_duplicate, invalidates=invalidates,
+                )
+        return self._guarded_write("memory_write", payload)
+
+    def _write_memory_unlocked(
+        self,
+        content: str,
+        *,
+        kind: str = "experience",
+        tags: Iterable[str] | None = None,
+        importance: float | None = None,
+        confidence: float | None = None,
+        scope: str = "workspace",
+        source: str | None = None,
+        invalidates: str | None = None,
+        valid_at: int | None = None,
+        meta: dict[str, Any] | None = None,
+        at: int | None = None,
+        day: str | None = None,
+        digest_id: str | None = None,
+        allow_duplicate: bool = False,
+    ) -> Experience | Episode:
+        """write_memory 的真实写入实现，不带守卫 / 不入队。"""
         k = _norm_kind(kind)
 
         if k == "experience":
@@ -1314,7 +1427,24 @@ class MemoryStore:
         importance: float | None = None,
         meta: dict[str, Any] | None = None,
     ) -> LogEntry:
-        """只追加、不改写。白天对话中唯一应该调的写操作。"""
+        """只追加、不改写。白天对话中唯一应该调的写操作（带库锁守卫）。"""
+        payload = {
+            "content": content, "tags": list(tags or []), "at": at,
+            "session_id": session_id, "importance": importance, "meta": meta,
+        }
+        return self._guarded_write("log_append", payload)
+
+    def _append_log_unlocked(
+        self,
+        content: str,
+        *,
+        tags: Iterable[str] | None = None,
+        at: int | None = None,
+        session_id: str | None = None,
+        importance: float | None = None,
+        meta: dict[str, Any] | None = None,
+    ) -> LogEntry:
+        """append_log 的真实写入实现，不带守卫 / 不入队。"""
         content = (content or "").strip()
         if not content:
             raise ValueError("日志内容不能为空")
