@@ -206,6 +206,16 @@ def test_log_neutral_level_is_table_middle(tmp_path: Path) -> None:
     assert nodes[1]["has_level"] is False, "占位改值但 has_level 必须仍是 False"
 
 
+# ---------------------------------------------------------------- 辉光量程
+
+
+def test_glow_span_takes_only_real_levels() -> None:
+    """辉光量程贴着库内实际档位；日志的中性占位档不能把低端拉偏。"""
+    assert starmap.observed_level_span(_nodes(7, 9, 10, None)) == (7, 10)
+    assert starmap.observed_level_span(_nodes(5)) == (5, 5), "单档：min==max 交给前端退化"
+    assert starmap.observed_level_span([]) == (0, 0), "空库：交给调用方退回配置顶档"
+
+
 # ---------------------------------------------------------------- 前端断言
 
 
@@ -218,8 +228,8 @@ def test_frontend_builds_legend_from_level_table() -> None:
     assert "for(let l=LVMAX;l>=0;l--)" not in src, "不能假设 0~N 连续"
     assert "' · '+item.days+' 天'" in src, "周期来自配置，写进图例"
     assert "（配置外）" in src, "配置外的残留等级也要列出来，不能静默丢掉"
-    assert "const LVDEN=Math.max(1,LVMAX);" in src, "顶档为 0 时不能除零"
-    assert "(0.02+(lv/LVDEN)*0.375)" in src, "透明度用同一个分母"
+    assert "const LVDEN=Math.max(1,LVHI-LVLO);" in src, "单档/空库时不能除零"
+    assert "(0.02+levelRatio(lv)*0.375)" in src, "图例圆点与节点共用同一量程"
 
 
 def test_python_side_has_no_hardcoded_level_count() -> None:

@@ -89,7 +89,8 @@ def test_body_size_is_importance_glow_is_level() -> None:
     改错了只有肉眼能发现，而肉眼恰好会被「所有样本都在同一档」骗过去。
 
     2026-11-17 二次修改后通道划分：大小 = importance、辉光颜色 = 活跃度、
-    辉光透明度 = 遗忘等级。颜色换成了三锚点渐变，透明度那套数值刻意没动。
+    辉光透明度 = 遗忘等级。2026-12-02 三次修改：透明度改为按库内实际出现的最低/最高档
+    归一（不再是配置的 0~顶档），半径同步；通道划分不变。
     """
     src = Path(starmap.__file__).read_text(encoding="utf-8")
 
@@ -100,6 +101,8 @@ def test_body_size_is_importance_glow_is_level() -> None:
     # 辉光透明度由遗忘等级算，且按量程归一（档数可变，不能写死 5）
     assert "0.02+ratio*0.375" in src, "辉光 alpha 必须随等级线性张开"
     assert "const LVMAX=" in src, "等级量程必须取自数据，不能写死档数"
+    assert "const LVLO=" in src and "const LVHI=" in src, "辉光量程取库内实际档位"
+    assert "levelRatio(n.forget_level||0)" in src, "节点按新量程归一"
     assert "Math.min(5,n.forget_level" not in src, "档数不能写死成 5"
     assert "ctx.fillStyle=n.gcol" in src, "辉光颜色必须走活跃度色标"
     assert "ctx.fillStyle=n.kind==='digest'?'#ffe08a':'#dbe8ff'" not in src, "辉光不该再是统一白蓝"
@@ -113,34 +116,35 @@ def test_body_size_is_importance_glow_is_level() -> None:
 
     # 图例要分别说清三个通道，且顶档名不能写死
     assert "点大小 = 重要度 · 辉光颜色 = 活跃度 · 辉光透明度 = 遗忘等级" in src
-    assert "L'+LVMAX+' 最实" in src, "图例里的顶档要跟量程走"
+    assert "L'+LVHI+' 最实" in src, "图例顶档要跟库内量程走"
     assert "原始日志（不参与等级）" in src
 
 
-def test_glow_and_radius_span_the_whole_level_range() -> None:
-    """辉光与半径都按量程归一：5 档与 10 档都要铺满同一段亮度。
+def test_glow_and_radius_span_the_observed_level_range() -> None:
+    """辉光与半径都按**库内实际档位**归一，不再拿配置的 0~顶档当全尺寸。
 
-    档数变多后相邻档差必然变小（同样 0.375 的跨度分 10 份而非 5 份），
-    这是「切更多刀」的代价，不是回归。守的是两件事：
-    1. 起止值不随档数漂移 —— L0 恒为 0.02（近乎熄灭）、顶档恒为 0.395；
-    2. 等距铺满 —— 不允许在低档堆亮度、高档挤成一片。
+    库里只落在 L7~L10 时，L7 就该是 0.02（近乎熄灭）、L10 是 0.395（最亮），
+    亮度铺满整段，而不是全挤在 0.28~0.395 那一点。半径共用同一 ratio。
     """
-    def glow(level: int, lvmax: int) -> float:
-        ratio = max(0, min(lvmax, level)) / lvmax
-        return 0.02 + ratio * 0.375
+    def ratio(level: int, lo: int, hi: int) -> float:
+        return .5 if hi <= lo else max(0.0, min(1.0, (level - lo) / (hi - lo)))
 
-    def halo(level: int, lvmax: int) -> float:
-        ratio = max(0, min(lvmax, level)) / lvmax
-        return 2.05 + ratio * 0.65
+    def glow(level: int, lo: int, hi: int) -> float:
+        return 0.02 + ratio(level, lo, hi) * 0.375
 
-    for lvmax in (5, 10):
-        assert glow(0, lvmax) == pytest.approx(0.02)
-        assert glow(lvmax, lvmax) == pytest.approx(0.395)
-        assert glow(lvmax, lvmax) / glow(0, lvmax) >= 10, "顶档与遗忘层要差一个数量级"
-        gaps = [glow(lv + 1, lvmax) - glow(lv, lvmax) for lv in range(lvmax)]
-        assert min(gaps) == pytest.approx(0.375 / lvmax), "等距铺满，不厚此薄彼"
+    def halo(level: int, lo: int, hi: int) -> float:
+        return 2.05 + ratio(level, lo, hi) * 0.65
 
-        # 辉光半径同样归一：L0 是 2.05r，顶档是 2.70r
-        assert halo(0, lvmax) == pytest.approx(2.05)
-        assert halo(lvmax, lvmax) == pytest.approx(2.70)
-        assert halo(lvmax, lvmax) / halo(0, lvmax) > 1.3, "顶档的灯要明显更大"
+    for lo, hi in ((0, 5), (0, 10), (7, 10), (2, 8)):
+        assert glow(lo, lo, hi) == pytest.approx(0.02), "库内最低档近乎熄灭"
+        assert glow(hi, lo, hi) == pytest.approx(0.395), "库内最高档最亮"
+        assert glow(hi, lo, hi) / glow(lo, lo, hi) >= 10, "两端差一个数量级"
+        gaps = [glow(lv + 1, lo, hi) - glow(lv, lo, hi) for lv in range(lo, hi)]
+        assert min(gaps) == pytest.approx(0.375 / (hi - lo)), "等距铺满，不厚此薄彼"
+        assert halo(lo, lo, hi) == pytest.approx(2.05)
+        assert halo(hi, lo, hi) == pytest.approx(2.70)
+        assert halo(hi, lo, hi) / halo(lo, lo, hi) > 1.3, "最高档的灯要明显更大"
+
+    # 单档无从比较：中性 0.5，别让唯一的一档假扮「近乎熄灭」
+    assert glow(5, 5, 5) == pytest.approx(0.02 + .5 * 0.375)
+    assert halo(5, 5, 5) == pytest.approx(2.05 + .5 * 0.65)

@@ -791,11 +791,19 @@ const enabled={semantic:true,invalidates:true,digest:true,tag:false};
 // 平时看的是知识/经历本身；侧栏勾选「复盘」随时可以打开。
 const kinds={experience:true,episode:true,log:true,digest:false};
 let minScore=DATA.meta.min_score;
-// 等级量程与整张等级表都由后端从配置（[[forget.levels]]）带过来。
-// 不写死档数、也不假设等级是 0~N 连续整数：表的形状归配置管，这里只负责画。
+// 等级表由后端从配置（[[forget.levels]]）带过来，不写死档数、不假设 0~N 连续。
 const LVMAX=Math.max(0,(DATA.meta&&DATA.meta.max_level)||0);
-// 顶档是 0（空库的单档占位）时，任何比值都该是 0 而不是 NaN —— 单独给个分母。
-const LVDEN=Math.max(1,LVMAX);
+// 辉光量程贴着库内实际出现的最低/最高档（后端 level_lo/level_hi，统计于填中性档之前），
+// 不再用配置的 0~顶档：库里只有 L7~L10 时，L7 也该是「最淡」那一档。
+const LVLO=Number.isFinite(DATA.meta&&DATA.meta.level_lo)?DATA.meta.level_lo:0;
+const LVHI=Number.isFinite(DATA.meta&&DATA.meta.level_hi)?DATA.meta.level_hi:LVMAX;
+// 单档（LO==HI）无从比较：ratio 固定中性 0.5，不让唯一的一档假扮「近乎熄灭」。
+const LVFLAT=LVHI<=LVLO;
+const LVDEN=Math.max(1,LVHI-LVLO);
+function levelRatio(lvl){
+  if(LVFLAT)return .5;
+  return Math.max(0,Math.min(1,(lvl-LVLO)/LVDEN));
+}
 const LEVELS=(DATA.meta&&DATA.meta.levels&&DATA.meta.levels.length)
   ?DATA.meta.levels:[{level:LVMAX}];
 let showLabels=document.getElementById('labels').checked;
@@ -973,13 +981,12 @@ function draw(){
     ctx.globalAlpha=dim?.42:(focus?1:.9);
     // 辉光走两个通道，各管一个维度，谁也不顶替谁：
     //   颜色 = 活跃度（青 0 → 黄 0.5 → 红 1，见 glowColor / 侧栏色标）；
-    //   透明度 = 遗忘等级（越接近遗忘越淡，像逐渐熄灭的灯）。
+    //   透明度 = 遗忘等级在**当前库内**的相对位置（最高档最亮，最低档近乎熄灭）。
     // 本体大小继续由 importance 决定。
-    // 透明度与半径都按量程归一：0.02（近熄灭）→ 0.395（顶档最亮）。
-    // 档数变多后相邻档的差值自然变小，这是「同样亮度跨度分更多份」的必然代价；
-    // 半径同步归一，两个通道一起表达跨度，低档之间仍能靠「灯大不大」区分。
-    const lvl=Math.max(0,Math.min(LVMAX,n.forget_level||0));
-    const ratio=lvl/LVDEN;
+    // 量程是库内实际档位（level_lo~level_hi），不是配置的 0~顶档：
+    // 这样只落在高段的库也能铺满 0.02（近熄灭）→ 0.395（最亮）整段亮度。
+    // 半径与透明度共用同一 ratio，保持「越亮越大」；单档时给中性 0.5。
+    const ratio=levelRatio(n.forget_level||0);
     const glow=n.kind==='digest'?.26:(n.has_level?0.02+ratio*0.375:0.17);
     ctx.beginPath();ctx.arc(n.x,n.y,n.r*(2.05+ratio*0.65),0,6.2832);
     // 颜色跟活跃度走，不再统一白蓝：色相只表达「热不热」，亮度仍由等级单独控制，
@@ -1126,10 +1133,11 @@ function buildUI(){
   let lvHtml='';
   LEVELS.forEach(item=>{
     const lv=item.level, c=lvCount[lv]||0;
-    const a=(0.02+(lv/LVDEN)*0.375).toFixed(3);
+    const a=(0.02+levelRatio(lv)*0.375).toFixed(3);
     lvHtml+='<div class="kv"><span><span class="dot" style="background:#dbe8ff;opacity:'+a+'"></span> L'+lv+
       (item.days!=null?' · '+item.days+' 天':'')+
-      (lv===0?'（遗忘层）':'')+'</span><span style="color:var(--muted)">'+c+'</span></div>';
+      (lv===0?'（遗忘层）':'')+(c===0?'<span style="color:var(--muted)">（库内无）</span>':'')+
+      '</span><span style="color:var(--muted)">'+c+'</span></div>';
   });
   // 配置外的等级（改过表 / 老数据残留）：照样列出来，别让节点在统计里凭空消失
   const knownLevels=new Set(LEVELS.map(x=>x.level));
@@ -1143,6 +1151,8 @@ function buildUI(){
     (DATA.meta&&DATA.meta.level_source)||'']||'';
   if(lvSrc)lvHtml+='<div class="kv" style="margin-top:6px"><span>等级表</span><span>'+
     LEVELS.length+' 档 · '+lvSrc+'</span></div>';
+  lvHtml+='<div class="kv"><span>辉光量程</span><span>L'+LVLO+' ~ L'+LVHI+
+    (LVFLAT?' · 仅一档无跨度':' · 库内实际档位')+'</span></div>';
   lvEl.innerHTML=lvHtml;
   // 色标口径：把「这个颜色是拿什么算的」写在面板上，而不是留在代码注释里。
   const am=(DATA.meta&&DATA.meta.activity)||{};
@@ -1170,7 +1180,8 @@ function buildUI(){
     '<span style="color:#f6de14">中 0.5</span><span style="color:#8292ab"> ─ </span>'+
     '<span style="color:#f10000">热 1</span><span style="color:#8fa8c8">（'+
     (isRatio?'活跃度 ÷ 本档阈值，1.0 = 升档线':'秩归一，只表示排名')+'）</span><br>'+
-    '<span style="color:#8fa8c8">　（辉光越淡越接近遗忘，L'+LVMAX+' 最实 · L0 近乎熄灭）</span><br>'+
+    '<span style="color:#8fa8c8">　（相对库内量程：L'+LVHI+' 最实 · L'+LVLO+' 近乎熄灭'+
+      (LVFLAT?' · 仅一档无跨度':'')+'）</span><br>'+
     '<span style="color:#6fb6ff">虚线粗细 = 语义相似度</span><br>'+
     '<span style="color:#ffc46b">琥珀箭头 = 失效 / 换代</span><br>'+
     '<span style="color:#ffe08a">黄色恒星 = 复盘批次</span><br>'+
@@ -1230,6 +1241,24 @@ def _db_levels(nodes: list[dict[str, Any]]) -> list[int]:
     seen = {int(n["forget_level"]) for n in nodes if n.get("has_level")}
     seen.add(0)
     return sorted(seen, reverse=True)
+
+
+def observed_level_span(nodes: list[dict[str, Any]]) -> tuple[int, int]:
+    """辉光量程：库里真实出现过的最低/最高等级（2026-12-02 改）。
+
+    跟 :func:`_db_levels` 的区别是**不补 0**：量程要贴着数据的两端，
+    库里只落在 L7~L10 时就该是 (7, 10)，不能拿配置的 L0 当低端。
+    无等级的条目（日志、复盘恒星）不参与 —— 日志的等级只是占位值，
+    而且必须在 :func:`_assemble_graph` 填中性档**之前**调用，否则会被污染。
+
+    空库或全是日志时返回 (0, 0)，由调用方决定是否退回配置顶档。
+    """
+    levels = [
+        int(n["forget_level"])
+        for n in nodes
+        if n.get("has_level") and n["kind"] != "digest"
+    ]
+    return (min(levels), max(levels)) if levels else (0, 0)
 
 
 def _slim_level(item: dict[str, Any]) -> dict[str, Any]:
@@ -1418,6 +1447,12 @@ def _assemble_graph(
 
     level_table, level_source, neutral_level = resolve_levels(db, nodes)
     level_max = int(level_table[0]["level"])
+    # 辉光量程必须在填中性档之前统计：日志的占位等级不是库里的真实档位，
+    # 混进来会把低端拉到中性档，动态量程就白做了。
+    level_lo, level_hi = observed_level_span(nodes)
+    if not any(n.get("has_level") for n in nodes):
+        # 空库 / 全是日志：没有真实档位可比，退回配置的 0~顶档（旧行为）。
+        level_hi = level_max
     for node in nodes:
         if node["kind"] != "digest" and not node.get("has_level"):
             node["forget_level"] = neutral_level
@@ -1468,6 +1503,8 @@ def _assemble_graph(
             "edge_counts": stats["edge_counts"],
             "min_score": _arg(args, "min_score"),
             "max_level": level_max,
+            "level_lo": level_lo,
+            "level_hi": level_hi,
             "levels": level_table,
             "level_source": level_source,
             "activity": dict(act_stats),
@@ -1486,6 +1523,8 @@ def _assemble_graph(
         "semantic_pairs_computed": stats.get("semantic_pairs_computed", 0),
         "digest_nodes": stats["digest_nodes"],
         "level_max": level_max,
+        "level_lo": level_lo,
+        "level_hi": level_hi,
         "schema": schema,
         "level_table": level_table,
         "level_source": level_source,
@@ -1531,6 +1570,7 @@ def run(args: argparse.Namespace) -> int:
     ))
     print(f"  相似度计算 {stats['semantic_pairs_computed']} 对 · 耗时 {time.time() - started:.1f}s")
     print(f"  遗忘等级 {len(level_table)} 档（L{level_max} 顶档 · 来源 {level_source}）")
+    print(f"  辉光量程 L{extras['level_lo']} ~ L{extras['level_hi']}（库内实际档位）")
     for w in warnings:
         print(f"  提示：{w}")
     print("  全程只读，未创建或修改任何数据库。")
