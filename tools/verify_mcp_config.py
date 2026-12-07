@@ -39,7 +39,6 @@ EXPECTED_TOOLS = {
     "log_list",
     "memory_search",
     "memory_recall",
-    "memory_deep_recall",
     "memory_judge",
     "consolidate_preview",
     "consolidate_apply",

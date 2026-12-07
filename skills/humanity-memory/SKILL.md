@@ -222,15 +222,11 @@ memory_judge(dry_run=true)     # 只看判定结果
 
 ### 遗忘层还能捞回来
 
-0 级条目正文完整，只是不在常规检索里。想找它得显式捞：
-
-```
-memory_deep_recall("那次彻底失联的排查")     # 只翻 0 级，命中带「已遗忘」标记
-```
+0 级条目正文完整，只是不在常规检索里。`memory_recall` 在常规捞不到东西时会自动
+翻一层遗忘层，命中带「已遗忘」标记 —— 想找旧事照常召回即可，不需手动指定范围。
 
 **经历会被捞活**：每次命中记一次 `revive_hits`，攒够 2 次就复活到 **1 级**（不是 3 级）——
-想起一次不代表记住了，回 3 级等于给一次免费续命。`memory_recall` 在常规捞不到东西时
-会自动兜一层深度回忆，所以日常不用特意调。
+想起一次不代表记住了，回 3 级等于给一次免费续命。
 
 **经验不会被捞活**：`revive_hits` 只有经历表有。经验落进 0 级只能人工恢复或等清理。
 
@@ -253,7 +249,8 @@ memory_search("引导 不触发", kinds=["experience"], limit=6)   # 仅复盘�
 - **别绕道**用 `memory_list` / `export` 翻全量 —— 那只翻不算用，活跃度一样是空的；
 - 该做的是改用 `memory_recall`，把「我在找什么」写进 `context`。
 
-**两者都不看遗忘层**，要翻旧账用 `memory_deep_recall`。日常临时需要盘点可以请人
+**两者都不主动看遗忘层** —— `memory_recall` 在常规捞不到时会自动补捞，
+召回入口只有一个，不需要也不允许手动指定范围。日常临时需要盘点可以请人
 在终端签一张 30 分钟的通行证，而不是自己想办法绕过。
 
 **要查历史别忘开两个开关**：`include_archived=true`（归档区）、`include_invalid=true`（已失效）。
@@ -273,9 +270,8 @@ memory_search("引导 不触发", kinds=["experience"], limit=6)   # 仅复盘�
 | `memory_promote` | **已下线**：全局库关闭，调用会明确报错 |
 | `memory_list` | 列条目；`kinds` 不传即全部 |
 | `log_list` | 按日期列日志 |
-| `memory_recall` | 按当前话题召回 + 强化命中项 |
+| `memory_recall` | 按当前话题召回 + 强化命中项；范围（常规/遗忘层）全自动 |
 | `memory_search` | **复盘专用**（时间窗内或持终端通行证）；不改访问强度 |
-| `memory_deep_recall` | 只翻遗忘层（0 级）；命中的经历累计复活次数 |
 | `memory_judge` | 跑到期裁定：按周期活跃度升降等级；没到期什么都不写 |
 | `consolidate_preview` | 取当天待复盘日志 |
 | `consolidate_apply` | 提交复盘结果（`experience=[...]` / `episodes=[...]`） |

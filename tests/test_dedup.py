@@ -6,6 +6,7 @@
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
 
 import pytest
@@ -83,20 +84,28 @@ def test_duplicate_is_rejected_and_reinforces_existing(env) -> None:
 
 
 def test_rejection_is_audited(env) -> None:
-    """被拦下这件事本身要留痕：三个月后要能回答「那天为什么没写进去」。"""
-    _, store = env
+    """被拦下这件事本身要留痕：三个月后能回答「谁被合并了、相似度多少、阈值多少」。"""
+    cfg, store = env
     store.embedder = FakeEmbedder({"甲": UNIT, "甲的另一种说法": vec_for_sim(0.95)})
 
     store.write_memory("甲")
     store.write_memory("甲的另一种说法")
 
     row = store.workspace_conn.execute(
-        "SELECT event, to_value, delta, reason FROM memory_events WHERE event = 'dedup'"
+        "SELECT event, to_value, delta, reason, meta FROM memory_events WHERE event = 'dedup'"
     ).fetchone()
     assert row is not None
     assert row["to_value"] == "reinforced"
     assert row["delta"] == pytest.approx(0.30)
     assert "甲的另一种说法" in row["reason"]
+
+    audit = json.loads(row["meta"])
+    assert audit["source_content"] == "甲的另一种说法", "被合并的新内容要落审计"
+    assert audit["source_kind"] == "write"
+    assert audit["match"] == "vector"
+    assert audit["similarity"] == pytest.approx(0.95, abs=1e-3)
+    assert audit["dup_floor"] == cfg.dedup_floor
+    assert audit["bonus_floor"] == cfg.dedup_bonus
 
 
 def test_dissimilar_experience_is_written(env) -> None:

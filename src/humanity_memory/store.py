@@ -732,6 +732,16 @@ class MemoryStore:
                         to_value="reinforced",
                         delta=bonus,
                         reason=f"重复录入已拦下（相似度 {sim:.3f}，补偿 {bonus:.3f}）：{content[:80]}",
+                        # 结构化审计：reason 给人看，meta 给复盘取数用（不升 schema）
+                        meta={
+                            "source_content": content,   # 被拦下的新内容（没有落库 id）
+                            "source_kind": "write",
+                            "match": "vector",
+                            "similarity": round(sim, 4),
+                            "dup_floor": self.cfg.dedup_floor,
+                            "bonus_floor": self.cfg.dedup_bonus,
+                            "inherited": float(activity or 0.0),
+                        },
                     )
                 kept.activity += bonus
                 kept.deduped = True
@@ -2508,6 +2518,13 @@ class MemoryStore:
                             to_value="reinforced",
                             delta=delta,
                             reason=f"复盘精确重复跳过，补继承活跃度 {delta:.3f}",
+                            # 精确字符串重复，没走向量查重 → 相似度 / 阈值留空给前端显示「—」
+                            meta={
+                                "source_content": content,
+                                "source_kind": "consolidate-skip",
+                                "match": "exact",
+                                "inherited": float(delta),
+                            },
                         )
                     skipped_experience.append(
                         {"index": index, "content": content, "reason": "duplicate"}

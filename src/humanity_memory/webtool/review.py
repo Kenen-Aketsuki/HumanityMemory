@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import datetime as _dt
 import json
+import re as _re
 import sqlite3
 from typing import Any
 
@@ -118,6 +119,49 @@ def _activity_deltas(
     return out
 
 
+def _audit_num(value: Any) -> float | None:
+    """审计 meta 里的数值：空 / 坏值退化成 None（前端显示「—」）。"""
+    if value is None:
+        return None
+    try:
+        return round(float(value), 4)
+    except (TypeError, ValueError):
+        return None
+
+
+def _dedup_audit(row: sqlite3.Row, reason: str) -> dict[str, Any]:
+    """dedup 事件的补充信息：新格式读结构化 meta，老事件从 reason 兜底解析相似度。
+
+    老事件（本字段上线前落的）meta 是 '{}'，reason 形如
+    「重复录入已拦下（相似度 0.930，补偿 0.300）：…」，只捞得到相似度；
+    阈值与被合并内容没有可靠来源，留空而不是编造。
+    """
+    raw = row["meta"] if "meta" in row.keys() else None
+    try:
+        meta = json.loads(raw or "{}")
+    except (TypeError, ValueError):
+        meta = {}
+    if not isinstance(meta, dict):
+        meta = {}
+
+    out: dict[str, Any] = {
+        "source_content": str(meta.get("source_content") or ""),
+        "source_kind": str(meta.get("source_kind") or "legacy"),
+        "match": meta.get("match"),
+        "similarity": _audit_num(meta.get("similarity")),
+        "floor": _audit_num(meta.get("dup_floor")),
+        "bonus_floor": _audit_num(meta.get("bonus_floor")),
+        "inherited": _audit_num(meta.get("inherited")),
+    }
+    if out["similarity"] is None:
+        found = _re.search(r"相似度\s*([0-9.]+)", reason)
+        if found:
+            out["similarity"] = _audit_num(found.group(1))
+    if out["match"] is None and out["similarity"] is not None:
+        out["match"] = "vector"
+    return out
+
+
 def _live_details(source: WebSource) -> tuple[dict[tuple[str, str], list[dict[str, Any]]], ...]:
     """从库实时读三类明细，按 (day, kind) 分组。
 
@@ -174,8 +218,10 @@ def _live_details(source: WebSource) -> tuple[dict[tuple[str, str], list[dict[st
 
         # 合并（dedup 事件）
         try:
-            rows = conn.execute(
-                "SELECT at, item_id, delta, reason FROM memory_events "
+            cols = {x[1] for x in conn.execute("PRAGMA table_info(memory_events)")}
+            sel = ["at", "item_id", "delta", "reason"] + (["meta"] if "meta" in cols else [])
+            rows = conn.execute(  # noqa: S608
+                f"SELECT {', '.join(sel)} FROM memory_events "
                 "WHERE event='dedup' AND at IS NOT NULL"
             ).fetchall()
         except sqlite3.Error:
@@ -185,12 +231,18 @@ def _live_details(source: WebSource) -> tuple[dict[tuple[str, str], list[dict[st
             if not day:
                 continue
             reason = str(r["reason"] or "")
+            audit = _dedup_audit(r, reason)
+            content = audit["source_content"]
             deduped.setdefault((day, "experience"), []).append(
                 {
                     "item_id": r["item_id"],
                     "delta": round(float(r["delta"] or 0.0), 2),
-                    "summary": reason.split("：", 1)[-1][:60],
+                    "summary": (
+                        content.replace("\n", " ").strip()[:60]
+                        or reason.split("：", 1)[-1][:60]
+                    ),
                     "at": r["at"],
+                    **audit,
                 }
             )
     finally:

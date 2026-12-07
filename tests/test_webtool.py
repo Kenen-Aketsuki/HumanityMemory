@@ -25,7 +25,7 @@ import pytest
 
 from humanity_memory import Config, MemoryStore, resolve_layout
 from humanity_memory.lifecycle import DAY_MS, period_kind
-from humanity_memory.webtool import memory_state, recall_view, review, simulate, starmap_view
+from humanity_memory.webtool import items, memory_state, recall_view, review, simulate, starmap_view
 from humanity_memory.webtool.datasource import WebSource
 
 # 真实库位置不写死本机绝对路径：优先读环境变量，其次取与本仓库同级的 Release 目录。
@@ -388,9 +388,11 @@ def test_memory_countdown_matches_is_due() -> None:
         conn.close()
 
 
-def test_memory_daily_activity_uses_elapsed_days(lib) -> None:
-    """日均活跃度 = 总活跃度 ÷ 上次归零（period_start）起已流逝天数；未计时条目没有日均。"""
+def test_memory_daily_activity_uses_full_period(lib) -> None:
+    """日均活跃度 = 总活跃度 ÷ 本档完整周期天数，与 period_start / 流逝时间无关。"""
     store, library_dir = lib
+    src = WebSource(library_dir)
+
     now = int(time.time() * 1000)
     a = store.write_memory("日均测试：两天攒 8 点活跃度")
     b = store.write_memory("日均测试：尚未开始计时")
@@ -399,13 +401,138 @@ def test_memory_daily_activity_uses_elapsed_days(lib) -> None:
         "UPDATE knowledge SET activity=8.0, period_start=? WHERE id=?",
         (now - 2 * DAY_MS, a.id),
     )
-    conn.execute("UPDATE knowledge SET period_start=NULL WHERE id=?", (b.id,))
+    conn.execute(
+        "UPDATE knowledge SET activity=8.0, period_start=NULL WHERE id=?", (b.id,)
+    )
     conn.commit()
 
-    nodes = {n["id"]: n for n in memory_state.get(WebSource(library_dir))["nodes"]}
+    nodes = {n["id"]: n for n in memory_state.get(src)["nodes"]}
+    # 分母取该节点实际档位的周期，不写死等级：落库默认档由配置决定
+    level = nodes[a.id]["level"]
+    period_days = src.levels.period_days(level, "experience")
+    assert period_days and period_days > 0
+    expected = pytest.approx(8.0 / period_days, abs=0.01)
     assert nodes[a.id]["activity"] == 8.0
-    assert nodes[a.id]["activity_daily"] == pytest.approx(4.0, abs=0.01)
-    assert nodes[b.id]["activity_daily"] is None, "period_start 为空不该硬算出日均"
+    assert nodes[a.id]["activity_daily"] == expected
+    assert nodes[b.id]["activity_daily"] == expected, "period_start 为空也照常按周期折算"
+
+    # 遗忘层没有周期（0 级不写周期）→ 无法折算，显示「—」
+    conn.execute("UPDATE knowledge SET forget_level=0 WHERE id=?", (b.id,))
+    conn.commit()
+    nodes = {n["id"]: n for n in memory_state.get(src)["nodes"]}
+    assert nodes[b.id]["activity_daily"] is None
+
+
+def test_memory_state_includes_logs_without_rating(lib) -> None:
+    """原始日志进记忆现状，但不参与遗忘裁定：活跃度 / 等级 / 倒计时一律 None。"""
+    store, library_dir = lib
+    src = WebSource(library_dir)
+    at = int(time.time() * 1000)
+    log_id = "log_memory_state_1"
+    conn = store.workspace_conn
+    conn.execute(
+        "INSERT INTO logs(id, at, day, content, importance, access_count) "
+        "VALUES (?,?,?,?,?,?)",
+        (log_id, at, "2026-12-04", "一条原始日志的正文", 0.85, 7),
+    )
+    conn.commit()
+
+    data = memory_state.get(src)
+    nodes = {n["id"]: n for n in data["nodes"]}
+    assert log_id in nodes, "日志应该出现在记忆现状里"
+    log = nodes[log_id]
+    assert log["kind"] == "log"
+    assert log["has_level"] is False
+    assert log["level"] is None
+    assert log["activity"] is None
+    assert log["activity_daily"] is None
+    assert log["due_code"] == "unjudged", "日志不能落进遗忘层或未计时"
+    assert log["due_label"] == "原始日志·不裁定"
+    assert log["remain_ms"] is None and log["next_judge_ms"] is None
+    assert log["up"] is None and log["down"] is None and log["period_days"] is None
+    assert log["predict"]["action"] == "hold"
+    assert log["importance"] == pytest.approx(0.85)
+    assert log["access_count"] == 7
+    assert log["logged_at"] == at
+    assert log["content"] == "一条原始日志的正文"
+    # 日志沉底：后端排序键给 -1，任何等级都排它前面
+    assert data["nodes"][-1]["id"] == log_id
+
+    # 右栏正文反查走 /api/item，logs 表已在 reports 的覆盖范围内
+    assert items.get(src, log_id)["items"][log_id]["content"] == "一条原始日志的正文"
+
+
+def test_memory_state_content_is_full_text(lib) -> None:
+    """记忆现状下发正文全文：超过旧的 80 字摘要也不截断，换行保留。"""
+    import uuid
+
+    store, library_dir = lib
+    src = WebSource(library_dir)
+    text = "全文回归-" + uuid.uuid4().hex + "\n" + "正文" * 100 + "\n末行"
+    exp = store.write_memory(text, importance=0.5)
+    nodes = {n["id"]: n for n in memory_state.get(src)["nodes"]}
+    assert nodes[str(exp.id)]["content"] == text, "正文必须整段下发，不能截成摘要"
+
+
+def test_review_dedup_audit_fields(lib) -> None:
+    """去重合并带出被合并内容、得分条目、相似度与阈值；老事件优雅降级。"""
+    store, library_dir = lib
+    src = WebSource(library_dir)
+    jd = src.judge_dir
+    jd.mkdir(parents=True, exist_ok=True)
+    stamp = time.strftime("%Y%m%d")
+    (jd / f"{stamp}-100000.json").write_text(
+        json.dumps({"generated_at": 1, "nodes": [], "items": []}),
+        encoding="utf-8",
+    )
+    at = int(time.time() * 1000)
+    conn = store.workspace_conn
+    conn.execute(
+        "INSERT INTO memory_events(at, table_name, item_id, event, from_value,"
+        " to_value, delta, reason, meta) VALUES (?, 'knowledge', 'x_kept', 'dedup',"
+        " 'write', 'reinforced', 0.3, ?, ?)",
+        (
+            at,
+            "重复录入已拦下（相似度 0.930，补偿 0.300）：被合并的新结论",
+            json.dumps(
+                {
+                    "source_content": "被合并的新结论全文",
+                    "source_kind": "write",
+                    "match": "vector",
+                    "similarity": 0.93,
+                    "dup_floor": 0.9,
+                    "bonus_floor": 0.3,
+                    "inherited": 0.0,
+                },
+                ensure_ascii=False,
+            ),
+        ),
+    )
+    conn.execute(
+        "INSERT INTO memory_events(at, table_name, item_id, event, from_value,"
+        " to_value, delta, reason) VALUES (?, 'knowledge', 'x_legacy', 'dedup',"
+        " 'write', 'reinforced', 0.3, ?)",
+        (at, "重复录入已拦下（相似度 0.870，补偿 0.300）：老事件"),
+    )
+    conn.commit()
+
+    day = next(d for d in review.get(src)["days"] if d["date"] == time.strftime("%Y-%m-%d"))
+    by_id = {x["item_id"]: x for x in day["deduped"]}
+
+    new = by_id["x_kept"]
+    assert new["source_content"] == "被合并的新结论全文"
+    assert new["summary"] == "被合并的新结论全文"
+    assert new["similarity"] == pytest.approx(0.93)
+    assert new["floor"] == pytest.approx(0.9)
+    assert new["bonus_floor"] == pytest.approx(0.3)
+    assert new["match"] == "vector"
+    assert new["source_kind"] == "write"
+    assert new["delta"] == pytest.approx(0.3)
+
+    old = by_id["x_legacy"]
+    assert old["similarity"] == pytest.approx(0.87), "老事件从 reason 兜底解析相似度"
+    assert old["floor"] is None and old["source_content"] == ""
+    assert old["summary"] == "老事件"
 
 
 # ---------------------------------------------------------------- 6. API 契约
@@ -719,8 +846,10 @@ def test_hover_tip_wired_on_recall_and_review_pages() -> None:
     assert js.count("memCell(") >= 5, "复盘记录里的 id 列没全部挂上 data-memid"
     assert "bindMemTips(document.getElementById('reviewDetail'))" in js
     assert "bindMemTips(document.getElementById('recDetail'))" in js
-    # 懒加载端点与缓存：同一 id 不重复请求
+    # 懒加载端点与缓存：同一 id 不重复请求（悬停浮层仍用这个 500 字截断的端点）
     assert "/api/item?ids=" in js and "memCache" in js
+    # 记忆现状右栏直接渲染 /api/memory 下发的全文，不再走截断的 /api/item
+    assert "esc(n.content||'（这条没有正文）')" in js
 
     # recall 历史（iframe 里的老模板）：详情表 id 列带 data-memid，浮层两级取数
     page = live.retrieval_live_html()

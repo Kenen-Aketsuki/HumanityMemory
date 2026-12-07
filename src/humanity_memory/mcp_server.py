@@ -698,49 +698,6 @@ def build_server(
             payload["results"] = [h.to_dict() for h in hits]
         return _ok(**payload)
 
-    @tool(
-        name="memory_deep_recall",
-        description=(
-            "深度回忆：只翻遗忘层（0 级）。命中的经历记一次 revive_hits，"
-            "攒够次数就自动复活到 1 级。"
-        ),
-    )
-    def memory_deep_recall(
-        query: str,
-        kinds: list[str] | str | None = None,
-        limit: int = 5,
-        format: str = "lines",
-    ) -> dict[str, Any]:
-        """想起一件「以为自己已经忘了」的事。
-
-        只在 0 级里找 —— 正文完整但已退出常规视野的条目。验收与常规检索
-        同一条线（`min_retrieval` + 宽泛层兜底），不够相关不算「想起」；
-        `deep_recall_floor` 只决定常规捞不到时是否去翻遗忘层。
-
-        Args:
-            query: 想找什么。
-            kinds: all / experience / episode 的子集。
-            format: lines（默认）| full。
-        """
-        try:
-            result = _st().deep_recall(
-                query, kinds=kinds, limit=max(1, min(limit, 20))
-            )
-        except ScopeError as exc:
-            return _err(str(exc))
-        except Exception as exc:  # noqa: BLE001
-            return _err(f"深度回忆失败：{type(exc).__name__}: {exc}")
-        hits = result["hits"]
-        payload: dict[str, Any] = {
-            "count": result["count"],
-            "lines": [h.to_line() for h in hits],
-            "revived": result["revived"],
-            "note": result.get("note"),
-        }
-        if format == "full":
-            payload["results"] = [h.to_dict() for h in hits]
-        return _ok(**payload)
-
     # ------------------------------------------------------------- 复盘
 
     @tool(

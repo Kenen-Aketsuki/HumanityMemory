@@ -3,6 +3,7 @@
 'use strict';
 const C={experience:'#6fb6ff',episode:'#b9a5ff',log:'#8898ad',digest:'#ffc46b'};
 const NAMES={experience:'经验',episode:'经历',log:'日志',digest:'复盘'};
+const SRC_NAMES={write:'写入查重','consolidate-skip':'复盘精确重复',legacy:'历史记录'};
 
 function esc(s){return String(s==null?'':s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));}
 function num(v,d){return v==null?'—':Number(v).toFixed(d==null?2:d);}
@@ -313,14 +314,23 @@ window.render_review=async function(force){
     // 3 新增 / 顶替 / 合并
     const add=d.added.map(x=>'<tr>'+memCell(x.id)+'<td>'+(NAMES[x.kind]||x.kind)+'</td><td>L'+(x.level==null?'—':x.level)+'</td><td>'+num(x.activity,2)+'</td><td>'+esc(x.summary)+'</td></tr>');
     const rep=d.replaced.map(x=>'<tr>'+memCell(x.old_id)+memCell(x.new_id)+'<td>'+esc(x.summary)+'</td><td>'+ts(x.at)+'</td></tr>');
-    const ded=d.deduped.map(x=>'<tr>'+memCell(x.item_id)+'<td class="up">+'+num(x.delta,2)+'</td><td>'+esc(x.summary)+'</td><td>'+ts(x.at)+'</td></tr>');
+    const ded=d.deduped.map(x=>'<tr>'+
+      (x.source_content
+        ? '<td title="'+esc(x.source_content)+'" style="max-width:260px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">'+esc(x.summary)+'</td>'
+        : '<td>'+esc(x.summary||'—')+'</td>')+
+      memCell(x.item_id)+
+      '<td class="up">+'+num(x.delta,2)+'</td>'+
+      '<td>'+num(x.similarity,3)+'</td>'+
+      '<td>'+num(x.floor,3)+'</td>'+
+      '<td>'+esc(SRC_NAMES[x.source_kind]||x.source_kind||'—')+'</td>'+
+      '<td>'+ts(x.at)+'</td></tr>');
     let third='';
     const empty3=(d.added.length+d.replaced.length+d.deduped.length)===0;
     if(empty3){third='<div class="empty" style="padding:12px">当天无新增 / 顶替 / 合并</div>';}
     else{
       if(d.added.length)third+='<div class="kv" style="margin:6px 0">新增记忆（'+d.added.length+'）</div>'+table(['id','类型','等级','初始活跃度','摘要'],add);
       if(d.replaced.length)third+='<div class="kv warn" style="margin:12px 0 6px">顶替老记忆（'+d.replaced.length+'）— 旧条目被新结论取代</div>'+table(['旧 id','顶替它的新 id','旧内容摘要','时间'],rep);
-      if(d.deduped.length)third+='<div class="kv" style="margin:12px 0 6px">去重合并（'+d.deduped.length+'）— 原条目保留，只加活跃度（与顶替语义相反）</div>'+table(['原条目 id','活跃度增量','新内容摘要','时间'],ded);
+      if(d.deduped.length)third+='<div class="kv" style="margin:12px 0 6px">去重合并（'+d.deduped.length+'）— 原条目保留，只加活跃度（与顶替语义相反）；被合并条目悬停看全文</div>'+table(['被合并条目','得分条目 id','活跃度增量','向量相似度','相似度阈值','触发来源','时间'],ded);
     }
     html+=sec('③ 新增与顶替','库实时数据',third);
 
@@ -361,9 +371,10 @@ window.render_memory=async function(force){
     '<span class="kv down">已到期 <b>'+(counts.due||0)+'</b></span>'+
     '<span class="kv">遗忘层 <b>'+(counts.forgotten||0)+'</b></span>'+
     '<span class="kv">未计时 <b>'+(counts.unstarted||0)+'</b></span>'+
+    '<span class="kv">原始日志 <b>'+(counts.unjudged||0)+'</b></span>'+
     '<input id="memQuery" type="text" placeholder="按 ID 检索…" value="'+esc(memQuery)+'" style="width:200px;margin-left:auto" autocomplete="off">'+
     '<select id="memFilter">'+
-      ['all|全部','pending|待裁定','due|已到期','forgotten|遗忘层'].map(x=>{
+      ['all|全部','pending|待裁定','due|已到期','forgotten|遗忘层','logonly|仅日志','nolog|不含日志'].map(x=>{
         const [v,l]=x.split('|');return '<option value="'+v+'"'+(memFilter===v?' selected':'')+'>'+l+'</option>';
       }).join('')+
     '</select></div></div>';
@@ -374,32 +385,34 @@ window.render_memory=async function(force){
       '<div style="background:var(--bg);min-width:0;padding:14px;max-height:calc(100vh - 210px);overflow:auto" id="memDetail"></div>'+
     '</div>';
 
-  // 右栏正文：列表里的 content 是 80 字摘要，完整正文走 /api/item 现查（缓存复用）。
+  // 右栏正文：/api/memory 已经把每条正文全文下发（不截断），直接取 n.content；
+  // 不再走 /api/item——那个端点默认 500 字截断，是给别的页面的悬停浮层用的。
   // lastDetailId 避免排序/筛选重绘时无谓地重建右栏；换条目才刷新。
   let lastDetailId=null;
-  async function showDetail(id){
+  function showDetail(id){
     const n=nodes.find(x=>x.id===id), box=document.getElementById('memDetail');
     if(!n||!box)return;
     const p=n.predict||{}, dueCls=n.due_code==='due'?'down':n.due_code==='pending'?'up':'';
     const head='<div class="card" style="margin-bottom:10px"><div class="row" style="align-items:center">'+
       '<span class="kv"><span class="k" style="background:'+(C[n.kind]||'#888')+'"></span>'+(NAMES[n.kind]||n.kind)+'</span>'+
       '<span class="id">'+esc(n.id)+'</span>'+
-      '<span class="kv">L'+(n.level==null?'—':n.level)+'</span>'+
+      '<span class="kv">'+(n.has_level===false?'不参与等级':(n.level==null?'—':'L'+n.level))+'</span>'+
       '<span class="kv">活跃度 <b>'+num(n.activity,2)+'</b></span>'+
       '<span class="kv '+dueCls+'">'+esc(n.due_label)+'</span>'+
       '<span class="kv">'+esc(p.label||'—')+'</span>'+
     '</div></div>';
-    const cached=memCache.get(id);
-    box.innerHTML=head+
+    // 日志没有活跃度/等级，右栏改报它真正有的三个字段（与星图 tooltip 同语义）
+    const logInfo=n.kind==='log'
+      ? '<div class="card" style="margin-bottom:10px">'+
+        '<span class="kv">重要度 <b>'+num(n.importance,2)+'</b></span>'+
+        '<span class="kv" style="margin-left:16px">访问次数 <b>'+(n.access_count==null?'—':n.access_count)+'</b></span>'+
+        '<span class="kv" style="margin-left:16px">录入时间 <b>'+ts(n.logged_at)+'</b></span></div>'
+      : '';
+    box.innerHTML=head+logInfo+
       '<div class="card"><div class="kv" style="margin-bottom:8px">正文</div>'+
       '<pre id="memBody" style="white-space:pre-wrap;word-break:break-word;background:var(--panel);'+
       'border:1px solid var(--line);border-radius:6px;padding:10px;margin:0;font:13px/1.6 inherit">'+
-      (cached?esc(cached):'正文加载中…')+'</pre></div>';
-    if(cached)return;
-    const text=await ensureMemContent(id);
-    if(memSelId!==id)return;   // 期间点了别的条目：别把旧正文写回右栏
-    const pre=document.getElementById('memBody');
-    if(pre)pre.textContent=text;
+      esc(n.content||'（这条没有正文）')+'</pre></div>';
   }
 
   // 可排序列：id / 类型 / 等级 / 活跃度 / 日均活跃度 / 距下次裁定。点同列翻转升降，点新列回到升序。
@@ -409,11 +422,17 @@ window.render_memory=async function(force){
   const KIND_ORD={experience:0,episode:1,log:2,digest:3};
 
   function draw(){
-    let rows=nodes.filter(n=>
-      (memFilter==='all'||n.due_code===memFilter)&&
-      (!memQuery||String(n.id).toLowerCase().indexOf(memQuery)>=0));
+    let rows=nodes.filter(n=>{
+      if(memFilter==='logonly'){if(n.kind!=='log')return false;}
+      else if(memFilter==='nolog'){if(n.kind==='log')return false;}
+      else if(memFilter!=='all'&&n.due_code!==memFilter)return false;
+      return !memQuery||String(n.id).toLowerCase().indexOf(memQuery)>=0;
+    });
     rows=rows.slice().sort((a,b)=>{
-      // 未计时条目没有日均，恒排在末尾，不随升降序翻转
+      // 日志没有活跃度/等级，任何排序下都沉底，不随升降序翻转
+      const la=a.kind==='log', lb=b.kind==='log';
+      if(la||lb)return la?(lb?0:1):-1;
+      // 遗忘层 / 无周期档没有日均，按日排序时也沉底
       if(memSort==='daily'){
         const na=a.activity_daily==null, nb=b.activity_daily==null;
         if(na||nb)return na?(nb?0:1):-1;
@@ -441,7 +460,7 @@ window.render_memory=async function(force){
       const pCls=p.action==='up'?'up':p.action==='down'?'down':'kv';
       return '<tr data-id="'+esc(n.id)+'"'+(n.id===memSelId?' class="sel"':'')+'>'+
         '<td class="id">'+esc(n.id)+'</td><td>'+(NAMES[n.kind]||n.kind)+'</td>'+
-        '<td>L'+(n.level==null?'—':n.level)+'</td><td>'+num(n.activity,2)+'</td>'+
+        '<td>'+(n.has_level===false?'—':'L'+(n.level==null?'—':n.level))+'</td><td>'+num(n.activity,2)+'</td>'+
         '<td>'+(n.activity_daily==null?'—':num(n.activity_daily,2))+'</td>'+
         '<td class="'+dueCls+'">'+esc(n.due_label)+'</td>'+
         '<td class="'+pCls+'"'+(p.reason?' title="裁定依据：'+esc(p.reason)+'"':'')+'>'+esc(p.label||'—')+'</td>'+

@@ -227,7 +227,7 @@ humanity-memory analyze [target] [--port 8765] [--no-browser]
 | `/api/starmap` | GET | `{graph:{nodes,edges,meta}}` | `starmap.build_graph` + 等级/活跃度逻辑（从 `run()` 抽出可复用段） |
 | `/api/recall` | GET | `{records, meta:{levels,nodes,activity,generated}}` | `reports.read_retrievals` 等四个函数 + `render_retrieval_html` 的 meta 组装 |
 | `/api/review` | GET | `{days:[{date, at, changes:[...], activity_deltas:[...], added:[...], replaced:[...], deduped:[...]}]}`，按天倒序；字段见 §6.1 | 扫 `reports/judge/*.json` + 逐份解析 + 库实时 `created_at`/`invalidated_by`/`memory_events` |
-| `/api/memory` | GET | `{nodes:[{id,kind,level,activity,next_judge_ms,due,...}], meta:{levels,now}}`，实时算倒计时 | 只读扫 `knowledge`/`episodes` + `LevelTable.period_ms()`；字段见 §6.2 |
+| `/api/memory` | GET | `{nodes:[{id,kind,level,activity,content,next_judge_ms,due,...}], meta:{levels,now}}`，实时算倒计时；`content` 为正文全文（含换行），右栏直接显示，不在后端截断 | 只读扫 `knowledge`/`episodes`/`logs` + `LevelTable.period_ms()`；字段见 §6.2 |
 | `/api/item` | GET | `?ids=a,b,c` → `{items:{id:{id,kind,content,level,activity,invalidated_by,archived}}, ids, missing}`；查不到的 id 落 `missing`，不造假内容 | `reports.read_item_contents`（`mode=ro`，正文截 500 字并注明原文长度） |
 | `/api/search-test` | POST | `{query,limit,condition,scope,hits:[...],mode,deep,took_ms,note}`；入参 `condition`/`scope` 见 §7.4 | 见 §7 |
 | `/api/status` | GET | `{starmap:"<sig>", recall:"<sig>", review:"<sig>", memory:"<sig>", now}` | 见 §8 |
@@ -296,7 +296,9 @@ DATA → 执行原脚本主体），老模板的 CSS/JS **一行不改**；serve
      旧内容摘要 / 顶替时间。实测 island 库有 5 条此类记录。
    - **去重合并（单独列，勿混入"顶掉"）**：`memory_events` 中 `event='dedup'` 且 `at` 落在当天 ——
      这是"新内容太像已有条目 → 不新建、给原条目加活跃度"，**原记忆没被删除**。
-     列 命中 id / 原条目 id / `delta`。实测 island 库有 9 条。语义与"顶掉"相反，UI 必须分组区分。
+     列 被合并条目（未落库的新内容，摘要 + 悬停全文）/ 命中 id（得分条目）/ `delta` /
+     向量相似度 / 相似度阈值 / 触发来源。结构化字段取自审计事件的 `meta`；老事件 `meta` 为空，
+     相似度从 `reason` 兜底解析，其余显示「—」。实测 island 库有 9 条。语义与"顶掉"相反，UI 必须分组区分。
    - 三块都空时显示「当天无新增 / 顶替 / 合并」。
 
 4. **md 原文切换**：可切到该天报告的 Markdown 原文。
@@ -327,12 +329,14 @@ DATA → 执行原脚本主体），老模板的 CSS/JS **一行不改**；serve
 
 | 列 | 数据源 / 算法 |
 | --- | --- |
-| `id` / 类型 | `knowledge` / `episodes` 当前行（同星图的 `read_nodes`） |
+| `id` / 类型 | `knowledge` / `episodes` / `logs` 当前行（同星图的 `read_nodes`）；原始日志标「日志」，不参与等级 |
 | 遗忘等级 | `forget_level`，按 `[[forget.levels]]` 配置显示 L 档 |
 | 当前活跃度 | `activity` 实时值（复用 `reports.read_node_activity` 的读法） |
-| 日均活跃度 | `activity ÷ (now − period_start)` 折算天数；`period_start` 是上次裁定归零时刻，新条目即创建时间。为空或指向未来显示「—」。与升/降线（日均 × 周期天数）的口径不同：前者按实际已流逝时间，后者按配置周期。 |
+| 日均活跃度 | `activity ÷ 本档该维度完整周期天数`（`[[forget.levels]]` 的 `period_experience_days` / `period_episode_days`）；与 `period_start`、已流逝时间无关，未计时条目照常折算，刚落库的条目不会算出虚高日均。遗忘层 / 配置外档位没有周期 → 显示「—」。与升降线同尺：升降线是日均 × 周期天数折算出的周期总量。 |
 | **距下次裁定** | 见下 |
 | 升降线 / 周期 | 来自等级表 `up_daily` / `down_daily` × 本档周期天数（内存态 `up` / `down` 为折算后的周期总量）/ `period_days`（前端可筛"已到期"） |
+
+**原始日志（`logs` 表）**：一并列出，但**不参与遗忘裁定** —— 它没有 `activity` / `forget_level` / `period_start` 列，所以活跃度 / 日均 / 等级 / 倒计时 / 升降线一律 `None`（前端显示「—」），状态写「原始日志·不裁定」，后端排序恒沉底。右栏改显示它真正有的 `importance` / `access_count` / 录入时间（`at`）。正文和其余节点一样由 `/api/memory` 的 `content` 字段整段下发、前端 `<pre>` 原样显示（不截断、保留换行），不再走 `/api/item`——那个端点默认截 500 字，只供悬停浮层使用。语义与星图对日志的 `has_level=false` 一致，绝不误标成遗忘层。筛选器可切「仅日志 / 不含日志」。
 
 **距下次裁定时间怎么算**（关键，实时）：
 

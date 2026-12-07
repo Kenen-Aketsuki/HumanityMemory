@@ -72,8 +72,8 @@
 3. **条目被取代了** → `include_invalid=true` 看历史
 4. **日志已复盘清空** → 原始日志没了，但压缩后的经历还在，查 `kinds=["episode"]`
 5. **条目沉到 0 级了** → 它不在常规检索里。`memory_recall` 在常规最高相似度低于
-   `deep_recall_floor`（0.35）时会自动兜一层 `memory_deep_recall`；要强制翻旧账就直接调它。
-   捞到的条目带「已遗忘」标记，经历攒够 2 次命中会自动复活到 1 级
+   `deep_recall_floor`（0.35）时会自动翻一层遗忘层，捞到的条目带「已遗忘」标记，
+   经历攒够 2 次命中会自动复活到 1 级。召回入口只有一个，不需要手动指定范围
 6. **压根没记过** → `memory_stats` 看总数
 7. **embedding 没生效** → 返回里的 `degraded` 字段会提示，跑 `memory_maintenance`
 
