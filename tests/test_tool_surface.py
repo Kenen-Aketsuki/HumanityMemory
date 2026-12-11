@@ -32,6 +32,12 @@ def test_deep_recall_is_not_registered(tools: list[Any]) -> None:
     assert "memory_recall" in names
 
 
+def test_promote_is_not_registered(tools: list[Any]) -> None:
+    """跨项目共享改由多个工作区共用同一个库实现，提升工具已从工具面移除。"""
+    names = {getattr(t, "name", "") for t in tools}
+    assert "memory_promote" not in names
+
+
 def test_recall_exposes_no_search_switches(tools: list[Any]) -> None:
     """调用方拿不到 deep / mode / scope —— 选哪层、怎么找是程序的事。"""
     tool = next(t for t in tools if getattr(t, "name", "") == "memory_recall")

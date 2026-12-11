@@ -7,7 +7,7 @@
 
 覆盖：
     1. instructions 里注入信条
-    2. 15 个工具都在
+    2. 核心工具清单齐全
     3. 事实 / 日志 / 取代 / 失效 / 复盘全流程
     4. memory_use_workspace 切换工作区，且两个项目数据物理隔离
     5. 重启后能接上「上次工作区」
@@ -33,7 +33,6 @@ EXPECTED_TOOLS = {
     "rules_append",
     "memory_write",
     "memory_invalidate",
-    "memory_promote",
     "memory_list",
     "log_append",
     "log_list",

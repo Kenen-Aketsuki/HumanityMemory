@@ -23,13 +23,7 @@ description: 仿生记忆库的读写规范。需要跨会话记住用户偏好�
 
 信条不保证每次都注入上下文——拿不准就用 `rules_get` 主动读一次（全局 + 当前工作区）。你主要操作后三类。
 
-旧的四类（`state` / `case` / `narrative`）**已废弃，不要再用**：
-`kind` 只接受 `experience` / `episode`，写别的会直接报错。历史上写过 `state` / `case` 的条目
-现在就读作经验 / 经历——它们本来就该这样读，只是当时分了四类。
-
-> **状态不再是一种记忆类型，而是一个数值。** 旧方案把「易变的结论」单列成 `state` 并配复核梯子
-> （1→3→5→7 天），现在只用**初始可信度**表达：易变的给 0.3、一般结论 0.5~0.6、稳定的机制 0.8。
-> 之后不靠日历催你复核，靠 `memory_verify` 攒证据自然涨落。少一个分类，少一套梯子。
+`kind` 只接受 `experience` / `episode`，写别的会直接报错。
 
 ## 落笔之前：先问三句
 
@@ -75,7 +69,7 @@ description: 仿生记忆库的读写规范。需要跨会话记住用户偏好�
 换任何单号都成立，还能指出落点——这才是经验。原案例本身不丢，写成 `kind="episode"` 存着即可。
 
 **手软的代价是双份的**：把经历当经验写，检索时它同时做两件坏事：占掉 top-6 里的一个席位
-（实测这批库里 top-6 相似度区间只有 0.07，无关项很容易挤进来），以及**锚定排查方向**——
+（相似度区间本就偏低，无关项很容易挤进来），以及**锚定排查方向**——
 看到"三条静默出口"就顺着想，而真实根因可能在配表。
 
 **默认写日志。** 白天对话里绝大多数内容都应该进日志，复盘时再提炼成经验。
@@ -192,7 +186,7 @@ memory_invalidate(item_id="x_旧的id")
 **裁定要有人跑**：`memory_judge` 把「该升降了」的一次处理完。
 
 ```
-memory_judge()                 # 跑到期裁定（只有项目库了）
+memory_judge()                 # 跑到期裁定
 memory_judge(dry_run=true)     # 只看判定结果
 ```
 
@@ -209,10 +203,10 @@ memory_judge(dry_run=true)     # 只看判定结果
 别指望它替你压缩或删除：压缩是生成任务（`memory_compress_*`），删除只出候选。
 
 **等级表的周期改了，就得跑一次存量重算**（`humanity-memory lifecycle relevel --dry-run` 先预览）。
-等级是「这条记忆在时间轴上的位置」，换一张表，同一个数字的含义就变了：
-旧 L4 是 180 天，新 L4 是 5 天。只改配置不动存量，老条目会按新周期连锁降级、几周内集体
-掉进遗忘层——而它们并不是变旧了，只是被换了一把尺子量。`relevel` 按 `[[initial.bands]]`
-由 importance 重算落档并重置周期起点，跳过 0 级（它有自己的复活通道）和已归档项。
+等级是「这条记忆在时间轴上的位置」，换一张表，同一个数字的含义就变了：只改配置不动存量，
+老条目会按新周期连锁降级、几周内集体掉进遗忘层——而它们并不是变旧了，只是被换了一把尺子量。
+`relevel` 按 `[[initial.bands]]` 由 importance 重算落档并重置周期起点，跳过 0 级
+（它有自己的复活通道）和已归档项。
 
 **压缩跟着等级走**：等级降下来，经历就被压短一档。
 判据只有一条 —— `compression_level < required[forget_level]`，这张表在 `[compress]` 里。
@@ -267,7 +261,6 @@ memory_search("引导 不触发", kinds=["experience"], limit=6)   # 仅复盘�
 | `memory_write` | **唯一写入口**，`kind` 必填：`experience` / `episode`。经验会先查重，`deduped=true` 表示未新建 |
 | `memory_verify` | 给经验落一条证据。`ok=true` 加分、`ok=false` 扣分（都不删行） |
 | `memory_invalidate` | 让经验失效（过时但暂无替代）；对经历会拒绝 |
-| `memory_promote` | **已下线**：全局库关闭，调用会明确报错 |
 | `memory_list` | 列条目；`kinds` 不传即全部 |
 | `log_list` | 按日期列日志 |
 | `memory_recall` | 按当前话题召回 + 强化命中项；范围（常规/遗忘层）全自动 |
@@ -286,9 +279,7 @@ memory_search("引导 不触发", kinds=["experience"], limit=6)   # 仅复盘�
 | `memory_compress_apply` | **定向覆盖**原经历（改 `content` 与压缩级别，`id`/`at` 不变） |
 | `memory_maintenance` | 补 embedding |
 
-**已下线的工具别再调**：`memory_review` / `memory_review_list`（复核梯子随 `state` 一起删除）、
-`memory_recompress_preview` / `memory_recompress_apply`（按年龄判压缩，已被等级驱动取代）、
-`fact_write`。`memory_write` 也没有 `verifies` 参数了——「我看了，还成立」要表达就走 `memory_verify`。
+`memory_write` 没有 `verifies` 参数——「我看了，还成立」要表达就走 `memory_verify`。
 
 ## 一条 server 配置服务多个项目
 
@@ -298,7 +289,7 @@ memory_use_workspace(path="D:/proj/YourProject")
 
 切换后所有读写都落在该项目自己的库，**项目之间仍然物理隔离**。
 它现在**先校验令牌**：该目录没接入就返回 `code` + 清单，不会建库、不会硬切。
-`persist` 参数已失效——进程间不再共享"上次工作区"。
+工作区不跨进程记忆，每次按优先级重新判定。
 
 **什么时候要调**：`memory_stats` 显示的工作区不对；用户提到了另一个项目的记忆。
 
@@ -308,8 +299,8 @@ memory_use_workspace(path="D:/proj/YourProject")
 2. cwd 向上查找**含 `token.json` 的** `.ai_memory`
 3. 都没有 → **拒绝**（`no_workspace` / `no_token` + 清单），不建目录、不建库
 
-不接入时（未接入 / 已拒绝），**工具仍全部可见、不会被隐藏**（2026-11-24 起
-不再裁剪工具面）：读写调用一律返回拒绝结果（`ok:false` + `code` + `checklist`），
+不接入时（未接入 / 已拒绝），**工具仍全部可见、不会被隐藏**：读写调用一律返回拒绝结果
+（`ok:false` + `code` + `checklist`），
 正常形态，不是装坏了。`memory_bind_status` / `memory_bind_new` /
 `memory_bind_existing` / `memory_bind_adopt` / `memory_bind_decline` /
 `memory_use_workspace` 不在拒绝范围内，未接入时照常可用：
@@ -324,18 +315,18 @@ memory_use_workspace(path="D:/proj/YourProject")
 <安装根>/libraries/<label>/memory.toml    # 库级配置（可选）
 <项目>/.ai_memory/token.json              # 身份锚点：这个项目用哪个库
 <项目>/.workbuddy/memory/信条.md          # 项目信条（跟着项目走）
-~/.humanity-memory/CORE_RULES.md          # 全局信条（仍然生效，静态注入）
+~/.humanity-memory/CORE_RULES.md          # 全局信条（静态注入）
 ```
 
 **项目之间物理隔离**，换个项目就看不到上一项目的记忆。没有例外了。
 库不在项目里 —— 删项目不会删记忆，删库要显式去 `libraries/<label>/`。
 
-**全局库已在 2026-11-17 关闭**（原 `global.db` 改名为 `global.db.retired-20261117`）：
-AI 自动写入的跨项目库会污染所有项目——在 A 项目看到一条"结论"，实际可能是 B 项目里
-AI 臆断的。所以：
+**没有全局库**：AI 自动写入的跨项目库会污染所有项目——在 A 项目看到一条"结论"，
+实际可能是 B 项目里 AI 臆断的。所以：
 
-- `scope="global"` 写入会报错，`memory_promote` 已下线
-- 真正该跨项目共享的**硬约束**写进 `CORE_RULES.md`（`rules_append(scope="global")` 仍可用，
+- `scope="global"` 写入会报错
+- 跨项目共享记忆只在建库时决定：让两个工作区绑定同一个库，事后没有提升路径
+- 真正该跨项目共享的**硬约束**写进 `CORE_RULES.md`（`rules_append(scope="global")` 可用，
   那是信条不是向量库）
 - 剩下那些"跨项目但不硬"的内容，绝大多数其实只属于某一个项目，留在项目库更准确
 

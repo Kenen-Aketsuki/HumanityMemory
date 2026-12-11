@@ -101,19 +101,6 @@ def test_fact_content_is_immutable(env) -> None:
             fs.execute("UPDATE knowledge SET content = '改写' WHERE id = ?", (fact.id,))
 
 
-def test_promote_is_retired(env) -> None:
-    """`memory_promote` 已下线：没有全局库可去，且不该顺手把原条失效掉。"""
-    _, _, store = env
-    local = store.write_memory("值得跨项目复用的约定")
-
-    with pytest.raises(ValueError, match="已下线"):
-        store.promote(local.id)
-
-    kept = store.get_experience(local.id)
-    assert kept.live, "提升失败不能留下一个被失效却没有替代品的条目"
-    assert kept.scope == "workspace"
-
-
 # ---------------------------------------------------------------- 日志
 
 

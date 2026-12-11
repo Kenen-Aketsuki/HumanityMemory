@@ -247,14 +247,6 @@ def cmd_memory(args: argparse.Namespace) -> int:
             _dump({"ok": True, "item": item.to_dict()})
             return 0
 
-        if args.action == "promote":
-            try:
-                store.promote(args.id)
-            except ValueError as exc:
-                print(f"错误：{exc}", file=sys.stderr)
-                return 2
-            return 0
-
     return 2
 
 
@@ -1388,10 +1380,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_rules.set_defaults(func=cmd_rules)
 
     p_mem = sub.add_parser("memory", help="经验 / 经历 操作")
-    p_mem.add_argument(
-        "action", choices=["add", "list", "verify", "invalidate", "promote"],
-        # promote 已下线（§8.2），保留这个动作只为给出明确报错而不是「未知命令」
-    )
+    p_mem.add_argument("action", choices=["add", "list", "verify", "invalidate"])
     p_mem.add_argument("text", nargs="?", default=None, help="add 时的内容")
     p_mem.add_argument(
         "--kind",
@@ -1415,7 +1404,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
     p_mem.add_argument("--include-invalid", action="store_true")
     p_mem.add_argument("--limit", type=int, default=30)
-    p_mem.add_argument("--id", default=None, help="verify/invalidate/promote 的目标 id")
+    p_mem.add_argument("--id", default=None, help="verify/invalidate 的目标 id")
     p_mem.add_argument(
         "--stale",
         action="store_true",

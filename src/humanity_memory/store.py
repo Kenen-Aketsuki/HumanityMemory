@@ -1388,17 +1388,6 @@ class MemoryStore:
             )
         return self.get_experience(item_id)
 
-    def promote(self, item_id: str) -> tuple[Experience, Experience]:
-        """已下线（§8.2）：不再有全局库可以提升过去。
-
-        跨项目该共享的硬约束属于信条，写进 `CORE_RULES.md` 静态注入；
-        剩下那些「跨项目但不硬」的内容，绝大多数其实只属于某一个项目。
-        """
-        raise ValueError(
-            "memory_promote 已下线（§8.2）：全局库已关闭，没有可提升的去处。"
-            "硬约束请写进 CORE_RULES.md（`rules_append`），其余留在对应项目库。"
-        )
-
     def list_experience(
         self,
         *,

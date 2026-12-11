@@ -275,7 +275,7 @@ def test_refusal_registers_all_tools_and_refuses_reads(env: Path) -> None:
     )
 
     names = _tool_names(server)
-    assert len(names) == 28, "未接入时工具也应全量可见；29→28 是 memory_deep_recall 合并进 memory_recall"
+    assert len(names) == 27, "未接入时工具也应全量可见；28→27 是 memory_promote 下线"
     assert "memory_search" in names
     assert "memory_bind_new" in names
 

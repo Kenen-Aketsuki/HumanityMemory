@@ -481,22 +481,6 @@ def build_server(
             return _err(str(exc))
         return _ok(item=item.to_dict())
 
-    @tool(
-        name="memory_promote",
-        description="已下线（§8.2）：全局库已关闭，没有可提升的去处。调用会明确报错。",
-    )
-    def memory_promote(item_id: str) -> dict[str, Any]:
-        """保留这个工具壳子只为给出清楚的答复，不做任何写入。
-
-        直接删掉会让调用方看到一个「工具不存在」的模糊错误，而这条约束
-        （跨项目共享怎么走）恰恰需要被说清楚。
-        """
-        try:
-            _st().promote(item_id)
-        except (NotFound, ValueError, ScopeError) as exc:
-            return _err(str(exc))
-        return _err("memory_promote 已下线（§8.2）")
-
     @tool(name="memory_list", description="列出条目，默认只列有效的。kinds 不传即全部。")
     def memory_list(
         kinds: list[str] | str | None = None,

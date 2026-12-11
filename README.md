@@ -319,7 +319,6 @@ humanity-memory search "引导为什么不触发" --recall
 | `memory_write` | **唯一写入口**，`kind` = `experience` / `episode`；经验上限 500 字，录入自动查重 |
 | `memory_verify` | 给经验落一条证据：`ok=true` 按间隔加分，`ok=false` 扣分（都不删行）；`level` 决定权重 |
 | `memory_invalidate` | 让经验失效（不删除，保留历史）；对经历会拒绝 |
-| `memory_promote` | 不提供提升：没有全局库可去，调用返回明确错误 |
 | `memory_list` | 列条目，`kinds` 支持 `all` |
 | `log_append` | 追加日志（唯一允许的日志写操作） |
 | `log_list` | 按日期列日志 |
