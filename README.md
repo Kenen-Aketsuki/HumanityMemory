@@ -656,6 +656,8 @@ bat 第二行会打印 `Using: published (...)` 或 `source (...)`。
 - `docs/workspace-binding-and-token.md` — 工作区绑定、令牌与 registry 的准入语义
 - `docs/external-visualization-tool.md` — 记忆观测台（HTTP 后端 + Web 前端）的设计与只读口径
 - `docs/modes-and-mechanized-review.md` — 三态工作模式（工具注册面）与机械化复盘流水线（设计稿）
+- `docs/WRITING_HARNESS_ADAPTERS.md` — 如何为新 Harness / IDE 编写每轮预取钩子适配器
+- `docs/memory-automation-design.md` — 预取反馈、Harness 适配层与日志自动整理的设计讨论记录（第三部分为未实现设计稿）
 
 ## 许可
 

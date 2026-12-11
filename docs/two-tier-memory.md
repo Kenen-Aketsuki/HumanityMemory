@@ -863,7 +863,7 @@ v4 的写入路径本来就是按 kind 给初值的，存量数据已经天然�
 
 ### 8.2 决定：关闭 `global.db`
 
-**结论**：不再有 AI 自动写入的全局库。`scope="global"` 失效，`memory_promote` 下线。
+**结论**：不再有 AI 自动写入的全局库。`scope="global"` 失效，`memory_promote` 已删除（2026-12-09）。跨项目共享改为建库时让多个工作区绑定同一个库。
 
 **理由**：
 
@@ -876,7 +876,7 @@ v4 的写入路径本来就是按 kind 给初值的，存量数据已经天然�
 
 1. 导出全局库全部 live 条目（当前 51 条）。
 2. 人工分拣三类：**进 `CORE_RULES.md`** / **分派到对应项目库** / **丢弃**。
-3. 关闭 `scope=global` 写入路径；`memory_promote` 改为「提升到信条」或直接下线。
+3. 关闭 `scope=global` 写入路径；删除 `memory_promote`（2026-12-09 落地）。
 4. 原文件改名 `global.db.retired-2026xxxx`，保留至少一个季度再考虑删。
 
 **2026-11-17 已执行**（第 12 项）：
@@ -884,7 +884,7 @@ v4 的写入路径本来就是按 kind 给初值的，存量数据已经天然�
 | 步骤 | 结果 |
 | --- | --- |
 | 导出 | `~/.humanity-memory/retired-global-20261117.md`（62 KB，94 条全文，按有效/失效分组）<br>`retired-global-20261117.json`（112 KB，原始字段） |
-| 关闭写入 | `scope="global"` → `ScopeError`（提示语直接指向 CORE_RULES）；`memory_promote` 保留工具壳子但恒回报「已下线」 |
+| 关闭写入 | `scope="global"` → `ScopeError`（提示语直接指向 CORE_RULES）；`memory_promote` 当时保留壳子，2026-12-09 已彻底删除 |
 | 停止打开 | `MemoryStore` 不再 `open_db(layout.global_db)` —— 打开就会顺手建一个空库，等于把刚关掉的又造回来 |
 | 留档 | `global.db` → `global.db.retired-20261117`（1.0 MB，含 51 有效 / 43 失效） |
 | 顺带删除 | `limits.global_experience_warn` 配置键、`stats.global_experience*` 两个字段、`GLOBAL_SPECS` 常量、四处 `db_name == "global"` 死分支 |
@@ -1427,7 +1427,7 @@ def resource(name: str) -> Path:
 | 9  | P1 | ~~深度回忆入口 + 复活计数 + 0 级清理~~ ✅                        | 4    |
 | 10 | P1 | ~~`memory_judge(now)` 一键跑全部到期裁定~~ ✅                    | 4    |
 | 11 | P1 | ~~检索排序接入 `level_factor`~~ ✅                            | 4    |
-| 12 | P2 | ~~关闭 global scope：导出、分拣、下线 `memory_promote`~~ ✅      | 3    |
+| 12 | P2 | ~~关闭 global scope：导出、分拣、删除 `memory_promote`~~ ✅      | 3    |
 | 13 | P2 | ~~复盘 prompt 重写（只产三样东西）~~ ✅                          | 6、7  |
 | 14 | P2 | ~~删 `retire_legacy_db`，`open_db` 改「校验版本、不符即报错」（§8.4）~~ ✅ | 3    |
 | 15 | P2 | ~~`upgrade` 子命令（与 `starmap` 并列、不对 AI 开放）~~ ✅ | 3、14 |
@@ -1659,17 +1659,17 @@ def resource(name: str) -> Path:
 
 - [x] **12. 关闭 global scope**
   - 改哪里：`store.py`、`mcp_server.py`、`cli.py`、`config.py`、`paths.py`
-  - 做什么：按 §8.2 导出 51 条 → 人工分拣 → 关写入路径 → `memory_promote` 下线
+  - 做什么：按 §8.2 导出 51 条 → 人工分拣 → 关写入路径 → `memory_promote` 下线（2026-12-09 改为彻底删除）
   - 实测（2026-11-17）：
     - 导出 94 条（51 有效 / 43 失效）→ `~/.humanity-memory/retired-global-20261117.md` + `.json`
-    - `write_memory(scope="global")` → `ScopeError`；`memory promote --id ...` → 退出码 2 + 中文原因
+    - `write_memory(scope="global")` → `ScopeError`；当时 `memory promote --id ...` → 退出码 2 + 中文原因（该 CLI 动作 2026-12-09 已删除）
     - `global.db` → `global.db.retired-20261117`
     - 改完后 `stats` 只剩 `workspace` 段，且目录里**没有重新冒出** `global.db`
   - **`MemoryStore` 不再 `open_db(global_db)`**：打开就会建一个空库，把刚关掉的又造回来。
     这是整件事最容易漏的一步 —— 只关写入路径而不关打开，第一个 `doctor` 就会重建出一个空库，
     然后"为什么又有了 global.db" 变成新的悬案
-  - **`memory_promote` 保留壳子并恒回报「已下线」**，不是直接删工具：直接删掉，
-    调用方只会看到「工具不存在」这种模糊错误，而"跨项目共享该走哪条路"恰恰需要被说清楚
+  - **`memory_promote` 曾保留壳子并恒回报「已下线」**：当时的理由是避免「工具不存在」这种模糊错误；
+    **2026-12-09 已按新决策彻底删除**：跨项目共享不再需要提升工具，改为建库时让多个工作区共用同一个库
   - **`scope` 参数全部保留但只剩一个库**：`_all_dbs()` 现在恒返回 `[("workspace", conn)]`，
     传 `global` 立刻报错。参数不删是因为调用方到处在传，删了要改一大片却换不来任何好处
   - 顺带清掉：`limits.global_experience_warn` 配置键、`stats.global_experience` /
@@ -1680,10 +1680,10 @@ def resource(name: str) -> Path:
     根因不是内容差，是判断主体错了 —— 见 §8.2 末两节
   - **分域统计证实了「偏离本意」**：51 条有效里 47 条落在 Unity / C# / UI 细节，真正不依赖技术栈的约 3 条。
     根因不是内容差，是判断主体错了 —— 见 §8.2 末两节
-  - 测试：`test_global_scope_is_closed` / `test_promote_is_retired` / `test_search_only_covers_workspace` /
-    `test_scope_all_only_touches_workspace` / `test_global_scope_is_rejected` 五条新增或改写；
-    删除 `test_promote_points_to_existing_global_instead_of_copy`（对象已不存在）。
-    全量 **170 条全绿**，`doctor` 七项 `all_ok: true`
+  - 测试：`test_global_scope_is_closed` / `test_search_only_covers_workspace` /
+    `test_scope_all_only_touches_workspace` / `test_global_scope_is_rejected` 新增或改写；
+    `test_promote_is_retired` 随工具删除移除（2026-12-09）。
+    当时全量 **170 条全绿**，`doctor` 七项 `all_ok: true`
 - [x] **13. 复盘 prompt 重写**
   - 改哪里：`skills/humanity-memory/references/consolidate-task.md`、`store.consolidate_preview`、
     `cli.cmd_consolidate`、`skills/.../consolidate-guide.md`

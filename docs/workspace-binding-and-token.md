@@ -107,7 +107,7 @@ v1 §3.2 的推论（"令牌必须按约定路径自动发现，否则永远不�
 ### 3.3 全局库已关闭（v1 的兜底方案不存在了）
 
 `docs/two-tier-memory.md` §8.2，2026-11-17 执行：`global.db` → `global.db.retired-20261117`；
-`scope="global"` 抛 `ScopeError`；`memory_promote` 只留壳恒报下线；
+`scope="global"` 抛 `ScopeError`；`memory_promote` 已彻底删除（工具面与 CLI 均不再注册）；
 `store.py:294` 明写「**不打开** `layout.global_db`」；`paths.py:156-159` 加注释禁止任何代码打开它。
 
 因此 v1 的四态里「未决定」「已拒绝」两态的落地方式（"全局库模式"）、`access: global-only`、
@@ -180,9 +180,10 @@ v1 的 `state` / `case` / `narrative` 列读法已不存在：
 所以 `ws_dir.parent` 仍是项目根，信条探测不会错。但 Windows 专属、对 git/复制/压缩不可见、
 承载不了 R4–R8 的准入语义，两处失败（误删、跨盘复制）都是静默的。
 
-### 4.4 `global.db` + `memory_promote` 做跨项目共享 —— **已失效**
+### 4.4 `global.db` + `memory_promote` 做跨项目共享 —— **已删除**
 
-2026-11-17 全局库关闭，`memory_promote` 下线（§3.3）。此路已断，不再是"零改动选项"。
+2026-11-17 全局库关闭，2026-12-09 `memory_promote` 从工具面、CLI 与 store 彻底删除（§3.3）。
+现在要共享记忆，就在建库时让两个工作区绑定同一个库；此路已断，不再是"零改动选项"。
 
 ### 4.5 继续用一条全局「当前活跃令牌」服务所有项目 —— 新增，否决
 
@@ -529,7 +530,7 @@ D:/work/A/                                   D:/work/A/
 | `memory_bind_adopt` | 新增；**存量迁移唯一入口**，自动识别 `.ai_memory/workspace.db` |
 | `memory_bind_decline` | 新增；写 `library: null` 令牌 |
 | `memory_use_workspace` | `persist` 失效（不再写 last-workspace）；语义改为"重新解析并校验" |
-| `memory_promote` | 保持下线 |
+| `memory_promote` | 已删除（工具面 / CLI / store 全链路移除） |
 | 其余 18 个 | 2026-11-24 起：始终注册；拒绝态调用返回拒绝 + checklist |
 
 ---

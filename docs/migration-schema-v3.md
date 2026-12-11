@@ -99,7 +99,7 @@ v2 的 `facts` 里混着三类东西：可迁移的机制、会变的现状、�
 | `db.py` | `VEC_TABLES` 改名、`chunk_size`、`retire_legacy_db`、schema_version=3 |
 | `lifecycle.py` | `archive_decision` 支持 `access_extends=False` + `verified_ms` |
 | `config.py` | 半衰期 / TTL / 默认重要性按 kind 取值 |
-| `mcp_server.py` | `fact_*` → `memory_write / memory_invalidate / memory_promote / memory_list`；`kinds` 支持 `all`；检索默认只回 lines |
+| `mcp_server.py` | `fact_*` → `memory_write / memory_invalidate / memory_list`（`memory_promote` 曾在列，2026-12-09 删除）；`kinds` 支持 `all`；检索默认只回 lines |
 | `cli.py` | `fact` 子命令 → `memory`，新增 `verify` |
 | `tools/verify_mcp_config.py` | 端到端用例跟着改 |
 | `tests/` | 85 项通过，新增 kind 语义、state 续命、case 权重、kind 不可改等用例 |
