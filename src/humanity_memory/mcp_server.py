@@ -582,6 +582,7 @@ def build_server(
     )
     def memory_search(
         query: str,
+        keywords: str = "",
         kinds: list[str] | str | None = None,
         scope: str = "all",
         include_invalid: bool = False,
@@ -590,7 +591,10 @@ def build_server(
     ) -> dict[str, Any]:
         """
         Args:
-            query: 自然语言查询。
+            query: 情景描述——要找什么，一句自然语言，走语义/向量检索。
+            keywords: 可选。字面关键词，空格分隔多个词做并集，例如
+                      "设施存档 绑定方式"。专有名词/日期/配置值放这里，走字面检索。
+                      留空则词面路回退用 query 切词。
             kinds: all / experience / episode / log 的子集，默认全部。
             scope: 只有项目库了，参数保留兼容；传 global 会报错。
             include_invalid: 是否包含已失效条目（查历史用）。
@@ -620,6 +624,7 @@ def build_server(
         try:
             hits = _st().search(
                 query,
+                keywords=keywords,
                 kinds=kinds,
                 scope=scope,
                 include_invalid=include_invalid,
@@ -643,22 +648,35 @@ def build_server(
 
     @tool(
         name="memory_recall",
-        description="按当前话题召回并强化命中项。只回 lines（省 token），需要元数据用 memory_search。",
+        description=(
+            "按当前话题召回并强化命中项。只回 lines（省 token），需要元数据用 memory_search。"
+            "两路输入：context 写情景描述（喂语义/向量检索），keywords 写关键词"
+            "（空格分隔多个词，喂字面检索）。两者互补：忘了原话靠 context，"
+            "专有名词/日期/配置值靠 keywords。keywords 可省略。"
+        ),
     )
     def memory_recall(
         context: str,
+        keywords: str = "",
         kinds: list[str] | str | None = None,
         limit: int = 6,
         format: str = "lines",
     ) -> dict[str, Any]:
         """
         Args:
-            context: 当前在做什么。写具体情境，别只写关键词。
+            context: 情景描述——当前在做什么、要解决什么。写一句大白话即可，
+                     不用替检索器考虑同义词，这部分走语义/向量检索。
+            keywords: 可选。字面关键词，空格分隔多个词做并集，例如
+                      "设施存档 绑定方式"。专有名词、日期、配置值、人名放这里，
+                      走字面检索。留空则词面路回退用 context 切词。
             kinds: all / experience / episode / log 的子集。
             format: lines（默认）| full。
         """
         try:
-            hits = _st().recall(context, kinds=kinds, limit=max(1, min(limit, 20)))
+            hits = _st().recall(
+                context, keywords=keywords, kinds=kinds,
+                limit=max(1, min(limit, 20)),
+            )
         except ScopeError as exc:
             return _err(str(exc))
         except Exception as exc:  # noqa: BLE001

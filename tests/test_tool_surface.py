@@ -39,7 +39,20 @@ def test_promote_is_not_registered(tools: list[Any]) -> None:
 
 
 def test_recall_exposes_no_search_switches(tools: list[Any]) -> None:
-    """调用方拿不到 deep / mode / scope —— 选哪层、怎么找是程序的事。"""
+    """调用方拿不到 deep / mode / scope —— 选哪层、怎么找是程序的事。
+
+    context + keywords 是两路检索各自的**输入内容**，不是决策开关：
+    前者喂语义、后者喂字面，都不要求调用方判断"该走哪条路"。
+    """
     tool = next(t for t in tools if getattr(t, "name", "") == "memory_recall")
     props = (getattr(tool, "input_schema", None) or {}).get("properties", {})
-    assert set(props) == {"context", "kinds", "limit", "format"}
+    assert set(props) == {"context", "keywords", "kinds", "limit", "format"}
+    assert not {"deep", "mode", "scope"} & set(props)
+
+
+def test_search_and_recall_both_expose_keywords(tools: list[Any]) -> None:
+    """两个检索工具都要能收字面关键词，保持入参一致。"""
+    for name in ("memory_recall", "memory_search"):
+        tool = next(t for t in tools if getattr(t, "name", "") == name)
+        props = (getattr(tool, "input_schema", None) or {}).get("properties", {})
+        assert "keywords" in props, f"{name} 缺少 keywords 入参"

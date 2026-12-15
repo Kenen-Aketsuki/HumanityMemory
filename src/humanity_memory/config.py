@@ -503,6 +503,10 @@ class Config:
     # 常规检索的相关性下限。低于它的候选直接不返回 —— 检索只看相关性，
     # 重要度 / 等级 / 热度都无权把不相关的条目"救"回来。
     min_retrieval: float
+    # 双路融合方式：weighted = 向量与词面的分数加权（出厂默认，保持历史行为）；
+    # rrf = 按两路各自的排名做倒数融合，同一条命中两路则累加。
+    # 两者都归一化到 0~1、共用 min_retrieval 门槛，便于开关做 A/B 对比。
+    fuse_mode: str
     # 保底检索：严格层捞不到东西时，才用更宽的方式再找一遍。
     # mode = off | rrf（逐词检索 + 排名融合）| maxpool（各词相似度取最大）
     fallback_mode: str
@@ -827,6 +831,9 @@ class Config:
             min_retrieval=env_float(
                 "HM_MIN_RETRIEVAL", float(_dig(settings, "search", "min_retrieval"))
             ),
+            fuse_mode=(
+                get("HM_FUSE_MODE") or str(_dig(settings, "search", "fuse_mode"))
+            ).strip().lower(),
             fallback_mode=(get("HM_FALLBACK_MODE") or str(_dig(settings, "search", "fallback_mode"))).strip().lower(),
             fallback_min_hits=env_int(
                 "HM_FALLBACK_MIN_HITS", int(_dig(settings, "search", "fallback_min_hits"))

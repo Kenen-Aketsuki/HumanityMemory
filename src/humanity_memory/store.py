@@ -1516,6 +1516,7 @@ class MemoryStore:
         self,
         query: str,
         *,
+        keywords: str = "",
         kinds: Sequence[str] | str | None = None,
         scope: str | None = "all",
         include_invalid: bool = False,
@@ -1525,6 +1526,10 @@ class MemoryStore:
         level_filter: str = "live",
     ) -> list[Hit]:
         """混合检索。
+
+        `query` 是情景描述，只喂向量路；`keywords` 是空格分隔的关键词，
+        只喂词面路。两者互补：忘了原话靠前者，专有名词 / 日期靠后者。
+        `keywords` 留空时词面路回退用 `query` 切词 —— 老调用方行为不变。
 
         `kinds` 接受 None / "all" / "experience" / ["experience", "episode"]，
         也认中文「经验 / 经历 / 日志」。类型就是表，所以这里只做表级选择。
@@ -1546,7 +1551,7 @@ class MemoryStore:
         # 显式传 min_score 视为调用方自己接管门槛（测试、精确对比），不启兜底
         use_fallback = min_score is None
         floor = self.cfg.min_retrieval if use_fallback else min_score
-        hits, _ = self._collect(query, kinds=kinds, scope=scope,
+        hits, _ = self._collect(query, keywords=keywords, kinds=kinds, scope=scope,
                                 include_invalid=include_invalid,
                                 include_archived=include_archived, limit=limit,
                                 min_score=floor, level_filter=level_filter)
@@ -1709,6 +1714,7 @@ class MemoryStore:
         self,
         query: str,
         *,
+        keywords: str = "",
         kinds: Sequence[str] | str | None,
         scope: str | None,
         include_invalid: bool,
@@ -1717,7 +1723,12 @@ class MemoryStore:
         level_filter: str = "live",
         min_score: float = 0.0,
     ) -> tuple[list[Hit], list[TableSpec]]:
-        """检索本体：`level_filter` = live（常规）| forgotten（遗忘层）| all。"""
+        """检索本体：`level_filter` = live（常规）| forgotten（遗忘层）| all。
+
+        `query` 只生成向量；词面候选吃 `keywords`（空则用 query 自己）。
+        两个兜底层调它时不传 keywords，自然沿用旧行为。
+        """
+        lex_query = (keywords or "").strip() or query
         targets = self._resolve_targets(kinds)
         if not targets:
             return [], []
@@ -1733,7 +1744,7 @@ class MemoryStore:
             for spec in targets:
                 hits.extend(
                     self._search_spec(
-                        conn, db_name, spec, query, qvec, topk,
+                        conn, db_name, spec, lex_query, qvec, topk,
                         include_invalid, include_archived, level_filter,
                     )
                 )
@@ -1775,6 +1786,7 @@ class MemoryStore:
         self,
         context: str,
         *,
+        keywords: str = "",
         limit: int = 6,
         kinds: Sequence[str] | str | None = None,
         deep: bool = True,
@@ -1787,7 +1799,7 @@ class MemoryStore:
         一条重要的老记忆分数可能很高，但其实什么也没匹配上。
         """
         started = time.perf_counter()
-        hits = self.search(context, kinds=kinds, limit=limit)
+        hits = self.search(context, keywords=keywords, kinds=kinds, limit=limit)
         # 强化前的活跃度要抓一份：`_reinforce` 会原地改 `hit.item.activity`，
         # 事后就分不出「这次加了多少」和「以前攒了多少」。
         before = {
@@ -1798,7 +1810,9 @@ class MemoryStore:
 
         deep_used = False
         if deep and self._is_miss(hits):
-            forgotten = self.deep_recall(context, kinds=kinds, limit=max(1, limit // 2))
+            forgotten = self.deep_recall(
+                context, keywords=keywords, kinds=kinds, limit=max(1, limit // 2)
+            )
             hits = hits + forgotten["hits"]
             deep_used = True
         self._log_retrieval(
@@ -1895,6 +1909,7 @@ class MemoryStore:
         self,
         query: str,
         *,
+        keywords: str = "",
         kinds: Sequence[str] | str | None = None,
         scope: str | None = "all",
         limit: int = 5,
@@ -1921,7 +1936,8 @@ class MemoryStore:
             }
 
         hits = self.search(
-            query, kinds=kinds, scope=scope, limit=limit, level_filter="forgotten"
+            query, keywords=keywords, kinds=kinds, scope=scope,
+            limit=limit, level_filter="forgotten"
         )
         if not hits:
             return {
@@ -2014,7 +2030,7 @@ class MemoryStore:
         conn: Any,
         db_name: str,
         spec: TableSpec,
-        query: str,
+        lex_query: str,
         qvec: Sequence[float] | None,
         topk: int,
         include_invalid: bool,
@@ -2033,14 +2049,20 @@ class MemoryStore:
             except Exception:  # noqa: BLE001
                 vec_hits = {}
 
-        lex_hits = self._fts_candidates(conn, spec, query, topk)
+        lex_hits = self._fts_candidates(conn, spec, lex_query, topk)
         if len(lex_hits) < 3:
-            for rowid, rank in self._like_candidates(conn, spec, query, topk).items():
+            for rowid, rank in self._like_candidates(conn, spec, lex_query, topk).items():
                 lex_hits.setdefault(rowid, rank)
 
         candidates = set(vec_hits) | set(lex_hits)
         if not candidates:
             return []
+
+        # RRF 模式：两路各自按相关度排名。名次只依赖本路内部顺序，
+        # 与分数尺度无关；weighted 模式下这两个字典保持为空、不产生开销。
+        use_rrf = self.cfg.fuse_mode == "rrf"
+        vec_rank = self._rank_by_relevance(vec_hits) if use_rrf else {}
+        lex_rank = self._rank_by_relevance(lex_hits) if use_rrf else {}
 
         rows = self._fetch(conn, spec, candidates, db_name)
         now = now_ms()
@@ -2065,8 +2087,12 @@ class MemoryStore:
                 else None
             )
             # 词法分走绝对覆盖率：没命中任何查询词就是 None，不参与融合
-            lex_sim = _lexical_coverage(query, getattr(obj, "content", "") or "")
-            retrieval = self._fuse(vec_sim, lex_sim)
+            lex_sim = _lexical_coverage(lex_query, getattr(obj, "content", "") or "")
+            retrieval = (
+                self._fuse_rrf(rowid, vec_rank, lex_rank)
+                if use_rrf
+                else self._fuse(vec_sim, lex_sim)
+            )
             base = combine_score(
                 retrieval=retrieval,
                 importance=obj.importance,
@@ -2202,6 +2228,43 @@ class MemoryStore:
             return 0.0
         total = sum(w for w, _ in parts)
         return sum(w * v for w, v in parts) / total
+
+    @staticmethod
+    def _fuse_rrf(
+        rowid: int, vec_rank: dict[int, int], lex_rank: dict[int, int]
+    ) -> float:
+        """倒数排名融合：只看名次，不看相似度分数。
+
+        每路按相关度从高到低排名（1 起），命中就贡献 权重/(k+名次)；
+        两路都命中同一条则累加。分母固定为「两路都拿第一名」的理论上限
+        (权重和 ÷ (k+1))，不能按实际命中路数缩 —— 否则单路第一就满分，
+        词面路加分被抵消，正是要避免的漏召回。固定分母还有个好处：
+        只命中向量路且排第一恰好得 0.70、只命中词面路得 0.30，
+        跟 weighted 模式单路满分时的量级对齐，可做同尺度的 A/B。
+
+        为什么分数安全：不同 embedding 模型的相似度基线差很多（有的随便
+        什么内容都给 0.85），跨模型加权平均等于拿两把不同刻度的尺子相加。
+        名次是序数，天然可比；跟 _fuse 刻意不用 min-max 归一化是同一个道理。
+        """
+        raw = 0.0
+        if rowid in vec_rank:
+            raw += W_VECTOR_PASS / (_RRF_K + vec_rank[rowid])
+        if rowid in lex_rank:
+            raw += W_LEXICAL_PASS / (_RRF_K + lex_rank[rowid])
+        ceiling = (W_VECTOR_PASS + W_LEXICAL_PASS) / (_RRF_K + 1)
+        return raw / ceiling if ceiling else 0.0
+
+    @staticmethod
+    def _rank_by_relevance(hits: dict[int, float]) -> dict[int, int]:
+        """命中表（值越小越相关）→ {rowid: 1 起的名次}。
+
+        向量路的值是余弦距离、词面路的值是 FTS rank 或 LIKE 的负覆盖率，
+        两者都是「越小越相关」，所以同一套升序排名就能覆盖。
+        """
+        return {
+            rowid: rank
+            for rank, rowid in enumerate(sorted(hits, key=lambda r: hits[r]), 1)
+        }
 
     def _reinforce(self, hits: Sequence[Hit], query: str = "") -> None:
         if not hits:
